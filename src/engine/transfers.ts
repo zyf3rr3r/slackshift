@@ -2,6 +2,7 @@ import { ROPE_MAX, ROPE_MIN, clamp } from './constants';
 import type { BobTransferResult, LaneIndex, PairTransferResult, RopeLengths } from './types';
 
 export function isValidLaneIndex(index: number): index is LaneIndex {
+  'worklet';
   return index === 0 || index === 1 || index === 2;
 }
 
@@ -26,6 +27,7 @@ export function movePair(
   j: LaneIndex,
   delta: number,
 ): PairTransferResult {
+  'worklet';
   if (!isValidLaneIndex(i) || !isValidLaneIndex(j) || i === j || !Number.isFinite(delta)) {
     return { lengths: [lengths[0], lengths[1], lengths[2]], actual: 0 };
   }
@@ -56,6 +58,7 @@ export function moveBob(
   i: LaneIndex,
   target: number,
 ): BobTransferResult {
+  'worklet';
   if (!isValidLaneIndex(i) || !Number.isFinite(target)) {
     return { lengths: [lengths[0], lengths[1], lengths[2]], consumed: 0 };
   }

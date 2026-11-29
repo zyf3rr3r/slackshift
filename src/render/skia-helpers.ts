@@ -43,6 +43,21 @@ export function measureCenteredX(font: SkFont | null, text: string, centerX: num
   return centerX - width / 2;
 }
 
+/**
+ * Precomputes half-widths for integer labels 0..200 once per font so UI-thread
+ * worklets can center numeric text without calling JSI measureText per frame.
+ */
+export function buildHalfWidthLookup(font: SkFont | null, maxVal: number = 200): readonly number[] {
+  const table: number[] = new Array(maxVal + 1).fill(9);
+  if (!font) {
+    return table;
+  }
+  for (let n = 0; n <= maxVal; n++) {
+    table[n] = font.measureText(String(n)).width / 2;
+  }
+  return table;
+}
+
 export function buildBackdropDotsPath(width: number, height: number): SkPath {
   const builder = Skia.PathBuilder.Make();
   for (let x = 10; x < width; x += 13) {
@@ -67,67 +82,51 @@ export function buildRulerTicksPath(): SkPath {
   return builder.detach();
 }
 
-export function buildBraidedFibersPath(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  phase: number,
-): SkPath {
-  const builder = Skia.PathBuilder.Make();
-  const len = Math.hypot(x2 - x1, y2 - y1);
-  if (len <= 2) {
-    return builder.detach();
-  }
-  const dx = (x2 - x1) / len;
-  const dy = (y2 - y1) / len;
-  const offset = ((phase % 5) + 5) % 5;
-
-  for (let p = 3 + offset; p < len - 2; p += 5) {
-    const ax = x1 + p * dx;
-    const ay = y1 + p * dy;
-    builder.moveTo(ax - dy * 1.9, ay + dx * 1.9);
-    builder.lineTo(ax + dx * 2.4 + dy * 1.9, ay + dy * 2.4 - dx * 1.9);
-  }
-  return builder.detach();
-}
-
-export function buildCheckmarkPath(cx: number, cy: number): SkPath {
-  const builder = Skia.PathBuilder.Make();
-  builder.moveTo(cx - 4.2, cy + 7.2);
-  builder.lineTo(cx - 1.1, cy + 10.3);
-  builder.lineTo(cx + 5.2, cy + 4.0);
-  return builder.detach();
-}
-
-export function buildDirectionArrowPath(cx: number, cy: number, pointingDown: boolean): SkPath {
-  const builder = Skia.PathBuilder.Make();
-  if (pointingDown) {
-    builder.moveTo(cx, cy - 4.5);
-    builder.lineTo(cx, cy + 4.5);
-    builder.moveTo(cx - 3.5, cy + 1.2);
-    builder.lineTo(cx, cy + 4.8);
-    builder.lineTo(cx + 3.5, cy + 1.2);
-  } else {
-    builder.moveTo(cx, cy + 4.5);
-    builder.lineTo(cx, cy - 4.5);
-    builder.moveTo(cx - 3.5, cy - 1.2);
-    builder.lineTo(cx, cy - 4.8);
-    builder.lineTo(cx + 3.5, cy - 1.2);
-  }
-  return builder.detach();
-}
-
-export function buildPulleySpokesPath(cx: number, cy: number, radius: number, angle: number): SkPath {
+/**
+ * Static 5-spoke pulley path centered at (0, 0) for zero-allocation GPU rotation.
+ */
+export function buildOriginPulleySpokesPath(radius: number): SkPath {
   const builder = Skia.PathBuilder.Make();
   const inner = radius * 0.24;
   const outer = radius * 0.64;
   for (let k = 0; k < 5; k++) {
-    const a = angle + (k * Math.PI * 2) / 5;
+    const a = (k * Math.PI * 2) / 5;
     const cos = Math.cos(a);
     const sin = Math.sin(a);
-    builder.moveTo(cx + cos * inner, cy + sin * inner);
-    builder.lineTo(cx + cos * outer, cy + sin * outer);
+    builder.moveTo(cos * inner, sin * inner);
+    builder.lineTo(cos * outer, sin * outer);
+  }
+  return builder.detach();
+}
+
+/**
+ * Static checkmark path relative to weight center (0, 0).
+ */
+export function buildOriginCheckmarkPath(): SkPath {
+  const builder = Skia.PathBuilder.Make();
+  builder.moveTo(-4.2, 7.2);
+  builder.lineTo(-1.1, 10.3);
+  builder.lineTo(5.2, 4.0);
+  return builder.detach();
+}
+
+/**
+ * Static directional arrow path centered at (0, 0).
+ */
+export function buildOriginDirectionArrowPath(pointingDown: boolean): SkPath {
+  const builder = Skia.PathBuilder.Make();
+  if (pointingDown) {
+    builder.moveTo(0, -4.5);
+    builder.lineTo(0, 4.5);
+    builder.moveTo(-3.5, 1.2);
+    builder.lineTo(0, 4.8);
+    builder.lineTo(3.5, 1.2);
+  } else {
+    builder.moveTo(0, 4.5);
+    builder.lineTo(0, -4.5);
+    builder.moveTo(-3.5, -1.2);
+    builder.lineTo(0, -4.8);
+    builder.lineTo(3.5, -1.2);
   }
   return builder.detach();
 }

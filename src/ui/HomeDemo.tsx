@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, Text, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { useSharedValue } from 'react-native-reanimated';
 import {
   DEMO_HEIGHT,
   DEMO_INITIAL,
@@ -11,11 +12,11 @@ import {
   nearestLane,
   screenToLogical,
   yToDemoBobLength,
-  type BoardViewport,
   type LaneIndex,
   type RopeLengths,
 } from '../engine';
 import { DemoCanvas } from '../render';
+import type { DemoSharedValues } from '../runtime';
 import { RADII, TYPE, type ThemeId, type ThemePalette } from '../theme';
 
 export interface HomeDemoProps {
@@ -25,134 +26,188 @@ export interface HomeDemoProps {
   readonly reducedMotion: boolean;
 }
 
-class DemoGestureController {
-  lengths: RopeLengths = DEMO_INITIAL;
-  viewport: BoardViewport = computeBoardViewport(320, 210, DEMO_WIDTH, DEMO_HEIGHT);
-  drag: { lane: LaneIndex; offset: number } | null = null;
-  onLengths: (next: RopeLengths) => void = () => {};
-  onActiveLane: (lane: LaneIndex | null) => void = () => {};
-
-  sync(
-    viewport: BoardViewport,
-    lengths: RopeLengths,
-    onLengths: (next: RopeLengths) => void,
-    onActiveLane: (lane: LaneIndex | null) => void,
-  ): void {
-    this.viewport = viewport;
-    this.lengths = lengths;
-    this.onLengths = onLengths;
-    this.onActiveLane = onActiveLane;
-  }
-
-  clear(): void {
-    this.drag = null;
-    this.onActiveLane(null);
-  }
-
-  begin(x: number, y: number): void {
-    const p = screenToLogical(x, y, this.viewport);
-    const lane = nearestLane(p.x);
-    const offset = p.y - demoBobY(this.lengths[lane]);
-    this.drag = { lane, offset };
-    this.onActiveLane(lane);
-  }
-
-  update(x: number, y: number): void {
-    if (!this.drag) {
-      return;
-    }
-    const p = screenToLogical(x, y, this.viewport);
-    const targetLen = yToDemoBobLength(p.y - this.drag.offset);
-    const next = moveBob(this.lengths, this.drag.lane, targetLen).lengths;
-    this.lengths = next;
-    this.onLengths(next);
-  }
-}
-
-export const HomeDemo: React.FC<HomeDemoProps> = ({
+export const HomeDemo: React.FC<HomeDemoProps> = memo(function HomeDemo({
   palette,
   themeId,
   highContrast,
   reducedMotion,
-}) => {
-  const [lengths, setLengths] = useState<RopeLengths>(DEMO_INITIAL);
-  const [activeLane, setActiveLane] = useState<LaneIndex | null>(null);
-  const [size, setSize] = useState({ width: 320, height: 210 });
-  const [controller] = useState(() => new DemoGestureController());
+}) {
+    const [size, setSize] = useState({ width: 320, height: 210 });
 
-  const viewport = useMemo(
-    () => computeBoardViewport(size.width, size.height, DEMO_WIDTH, DEMO_HEIGHT),
-    [size.width, size.height],
-  );
+    const len0 = useSharedValue(DEMO_INITIAL[0]);
+    const len1 = useSharedValue(DEMO_INITIAL[1]);
+    const len2 = useSharedValue(DEMO_INITIAL[2]);
+    const activeLane = useSharedValue(-1);
+    const reducedMotionSv = useSharedValue(reducedMotion ? 1 : 0);
 
-  useEffect(() => {
-    controller.sync(viewport, lengths, setLengths, setActiveLane);
-  }, [controller, viewport, lengths]);
+    const shared: DemoSharedValues = useMemo(
+      () => ({ len0, len1, len2, activeLane, reducedMotion: reducedMotionSv }),
+      [len0, len1, len2, activeLane, reducedMotionSv],
+    );
 
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const { width, height } = event.nativeEvent.layout;
-      if (width > 0 && height > 0) {
-        controller.clear();
-        setSize((prev) =>
-          Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
-            ? prev
-            : { width, height },
-        );
-      }
-    },
-    [controller],
-  );
+    const viewport = useMemo(
+      () => computeBoardViewport(size.width, size.height, DEMO_WIDTH, DEMO_HEIGHT),
+      [size.width, size.height],
+    );
 
-  const panGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .runOnJS(true)
-        .maxPointers(1)
-        .minDistance(0)
-        .onBegin((e) => controller.begin(e.x, e.y))
-        .onUpdate((e) => controller.update(e.x, e.y))
-        .onFinalize(() => controller.clear()),
-    [controller],
-  );
+    const vpContainerW = useSharedValue(viewport.containerWidth);
+    const vpContainerH = useSharedValue(viewport.containerHeight);
+    const vpScale = useSharedValue(viewport.scale);
+    const vpFittedW = useSharedValue(viewport.fittedWidth);
+    const vpFittedH = useSharedValue(viewport.fittedHeight);
+    const vpOffsetX = useSharedValue(viewport.offsetX);
+    const vpOffsetY = useSharedValue(viewport.offsetY);
 
-  return (
-    <View
-      testID="home-demo"
-      onLayout={handleLayout}
-      accessible
-      accessibilityLabel="Interactive three-weight rope demonstration. Touch and drag any weight."
-      style={[
-        styles.container,
-        {
-          backgroundColor: palette.soft,
-          borderColor: palette.line,
-        },
-      ]}
-    >
-      <GestureDetector gesture={panGesture}>
-        <View style={StyleSheet.absoluteFill}>
-          <DemoCanvas
-            viewport={viewport}
-            snapshot={{
-              lengths,
-              activeLane,
-              highContrast,
-              reducedMotion,
-              themeId,
-            }}
-          />
-        </View>
-      </GestureDetector>
-      <Text
-        pointerEvents="none"
-        style={[TYPE.caption, styles.caption, { color: palette.muted }]}
+    const dragActive = useSharedValue(0);
+    const dragLane = useSharedValue(0);
+    const dragOffset = useSharedValue(0);
+
+    useEffect(() => {
+      reducedMotionSv.value = reducedMotion ? 1 : 0;
+    }, [reducedMotion, reducedMotionSv]);
+
+    useEffect(() => {
+      vpContainerW.value = viewport.containerWidth;
+      vpContainerH.value = viewport.containerHeight;
+      vpScale.value = viewport.scale;
+      vpFittedW.value = viewport.fittedWidth;
+      vpFittedH.value = viewport.fittedHeight;
+      vpOffsetX.value = viewport.offsetX;
+      vpOffsetY.value = viewport.offsetY;
+    }, [
+      viewport,
+      vpContainerW,
+      vpContainerH,
+      vpScale,
+      vpFittedW,
+      vpFittedH,
+      vpOffsetX,
+      vpOffsetY,
+    ]);
+
+    const handleLayout = useCallback(
+      (event: LayoutChangeEvent) => {
+        const { width, height } = event.nativeEvent.layout;
+        if (width > 0 && height > 0) {
+          dragActive.value = 0;
+          activeLane.value = -1;
+          setSize((prev) =>
+            Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+              ? prev
+              : { width, height },
+          );
+        }
+      },
+      [dragActive, activeLane],
+    );
+
+    const panGesture = useMemo(
+      () =>
+        Gesture.Pan()
+          .maxPointers(1)
+          .minDistance(0)
+          .onBegin((e) => {
+            'worklet';
+            const vp = {
+              containerWidth: vpContainerW.value,
+              containerHeight: vpContainerH.value,
+              logicalWidth: DEMO_WIDTH,
+              logicalHeight: DEMO_HEIGHT,
+              scale: vpScale.value,
+              fittedWidth: vpFittedW.value,
+              fittedHeight: vpFittedH.value,
+              offsetX: vpOffsetX.value,
+              offsetY: vpOffsetY.value,
+            };
+            const p = screenToLogical(e.x, e.y, vp);
+            const lane = nearestLane(p.x);
+            const current: RopeLengths = [len0.value, len1.value, len2.value];
+            dragActive.value = 1;
+            dragLane.value = lane;
+            dragOffset.value = p.y - demoBobY(current[lane]);
+            activeLane.value = lane;
+          })
+          .onUpdate((e) => {
+            'worklet';
+            if (dragActive.value === 0) {
+              return;
+            }
+            const vp = {
+              containerWidth: vpContainerW.value,
+              containerHeight: vpContainerH.value,
+              logicalWidth: DEMO_WIDTH,
+              logicalHeight: DEMO_HEIGHT,
+              scale: vpScale.value,
+              fittedWidth: vpFittedW.value,
+              fittedHeight: vpFittedH.value,
+              offsetX: vpOffsetX.value,
+              offsetY: vpOffsetY.value,
+            };
+            const p = screenToLogical(e.x, e.y, vp);
+            const current: RopeLengths = [len0.value, len1.value, len2.value];
+            const targetLen = yToDemoBobLength(p.y - dragOffset.value);
+            const next = moveBob(current, dragLane.value as LaneIndex, targetLen).lengths;
+            len0.value = next[0];
+            len1.value = next[1];
+            len2.value = next[2];
+          })
+          .onFinalize(() => {
+            'worklet';
+            dragActive.value = 0;
+            activeLane.value = -1;
+          }),
+      [
+        len0,
+        len1,
+        len2,
+        activeLane,
+        dragActive,
+        dragLane,
+        dragOffset,
+        vpContainerW,
+        vpContainerH,
+        vpScale,
+        vpFittedW,
+        vpFittedH,
+        vpOffsetX,
+        vpOffsetY,
+      ],
+    );
+
+    return (
+      <View
+        testID="home-demo"
+        onLayout={handleLayout}
+        accessible
+        accessibilityLabel="Interactive three-weight rope demonstration. Touch and drag any weight."
+        style={[
+          styles.container,
+          {
+            backgroundColor: palette.soft,
+            borderColor: palette.line,
+          },
+        ]}
       >
-        Touch and drag any weight
-      </Text>
-    </View>
-  );
-};
+        <GestureDetector gesture={panGesture}>
+          <View style={StyleSheet.absoluteFill}>
+            <DemoCanvas
+              shared={shared}
+              viewport={viewport}
+              themeId={themeId}
+              highContrast={highContrast}
+              reducedMotion={reducedMotion}
+            />
+          </View>
+        </GestureDetector>
+        <Text
+          pointerEvents="none"
+          style={[TYPE.caption, styles.caption, { color: palette.muted }]}
+        >
+          Touch and drag any weight
+        </Text>
+      </View>
+    );
+  });
 
 const styles = StyleSheet.create({
   container: {

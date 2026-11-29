@@ -154,4 +154,73 @@ describe('SlackshiftStorage resilience and accounting', () => {
     expect(ok).toBe(false);
     expect(repo.getLastWriteError()).toContain('Disk full');
   });
+
+  test('migrates v1 records losslessly to v2 and preserves handle on record reset', async () => {
+    const store = new MemoryStore();
+    store.map.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        schemaVersion: 1,
+        settings: {
+          theme: 'crystal',
+          sound: false,
+          haptics: true,
+          reducedMotion: false,
+          highContrast: true,
+          strips: false,
+          mode: 'expert',
+        },
+        records: {
+          runs: 4,
+          retries: 1,
+          activeSeconds: 180,
+          clears: 40,
+          misses: 6,
+          longestRunSeconds: 95,
+          best: { normal: 610, expert: 890, practice: 120 },
+        },
+        pendingCheckpoint: null,
+      }),
+    );
+
+    const repo = new SlackshiftStorage(store);
+    const loaded = await repo.load(false);
+    expect(loaded.recoveredFromCorruption).toBe(false);
+    expect(loaded.data.schemaVersion).toBe(2);
+    expect(loaded.data.settings.theme).toBe('crystal');
+    expect(loaded.data.records.best.expert).toBe(890);
+    expect(loaded.data.profile).toEqual({ handle: '', leaderboardOptIn: true });
+
+    let data = {
+      ...loaded.data,
+      profile: { handle: 'Zel', leaderboardOptIn: true },
+    };
+    data = repo.queuePendingSubmission(data, {
+      mode: 'expert',
+      handle: 'Zel',
+      score: 450,
+      clears: 20,
+      misses: 3,
+      accuracy: 87,
+      elapsedSeconds: 50,
+      updatedAt: '2026-11-30T00:00:00.000Z',
+    });
+    data = repo.queuePendingSubmission(data, {
+      mode: 'expert',
+      handle: 'Zel',
+      score: 300, // lower than queued 450, must keep 450
+      clears: 15,
+      misses: 3,
+      accuracy: 83,
+      elapsedSeconds: 40,
+      updatedAt: '2026-11-30T00:01:00.000Z',
+    });
+    expect(data.pendingSubmissions.expert?.score).toBe(450);
+
+    const reset = repo.resetRecordsOnly(data);
+    expect(reset.records.best.expert).toBe(0);
+    expect(reset.pendingSubmissions.expert).toBeNull();
+    expect(reset.profile.handle).toBe('Zel');
+    expect(reset.settings.theme).toBe('crystal');
+  });
 });

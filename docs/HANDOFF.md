@@ -1,6 +1,6 @@
 # Agent handoff / task ledger
 
-Current milestone: M4 preview APK built — awaiting owner device sideload & playtest. Executed end-to-end by Antigravity on branch `feat/slackshift-native` (base `0c4a840`) after Codex transport outage. See [docs/handoffs/m0-m4-slackshift-native.md](handoffs/m0-m4-slackshift-native.md) for full verification evidence, APK hash, and remaining device-only gates.
+Current milestone: Compact preview APK built (`17.88 MB`) with UI-thread Skia worklets and Firebase Firestore Global Leaderboard — awaiting owner `firestore.rules` publish & Android device playtest. Executed on branch `feat/slackshift-native` (base `0c4a840`). See [docs/handoffs/m0-m4-slackshift-native.md](handoffs/m0-m4-slackshift-native.md) for verification evidence and APK SHA-256.
 
 | Task | Owner | State | Base SHA / branch |
 |---|---|---|---|
@@ -8,8 +8,8 @@ Current milestone: M4 preview APK built — awaiting owner device sideload & pla
 | M1 engine parity and runtime contract | Antigravity (for Codex) | DONE | `0c4a840` / `feat/slackshift-native` |
 | M2 native UI / Skia / materials | Antigravity | DONE | `fed2b5b` / `feat/slackshift-native` |
 | M2 native services and lifecycle | Antigravity (for Codex) | DONE | `fed2b5b` / `feat/slackshift-native` |
-| M3 integration and automated checks | Antigravity | DONE (emulator/device E2E not run) | `feat/slackshift-native` |
-| M4 preview APK and device QA | Antigravity + owner | APK BUILT (`dist/slackshift-preview.apk`), awaiting owner device playtest | `feat/slackshift-native` |
+| M3–M4 integration, size & 60/120fps optimization, APK | Antigravity | DONE | `feat/slackshift-native` |
+| M5 Global Leaderboard (Firebase REST + Rules) | Antigravity | BUILT (`17.88 MB` APK), awaiting owner rules publish & device QA | `feat/slackshift-native` |
 
 For each task add a separate handoff file under `docs/handoffs/` to avoid parallel edits to this ledger:
 - Task ID, owner, branch, base SHA, result SHA, scope and changed files.

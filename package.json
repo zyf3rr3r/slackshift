@@ -12,7 +12,9 @@
     "lint": "eslint .",
     "test": "jest",
     "test:ci": "jest --runInBand",
-    "doctor": "npx expo-doctor"
+    "doctor": "npx expo-doctor",
+    "apk:preview": "cd android && gradlew.bat assembleRelease -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true --no-daemon",
+    "aab:production": "cd android && gradlew.bat bundleRelease -Pexpo.useLegacyPackaging=false --no-daemon"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",

@@ -1,33 +1,31 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { useSharedValue } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
   BOARD_HEIGHT,
   BOARD_WIDTH,
-  ROPE_INITIAL,
   TRANSFER_STRIP_SENSITIVITY,
+  computeAligned,
   computeBoardViewport,
   hitTestBoard,
+  moveBob,
+  movePair,
   screenToLogical,
   yToBobLength,
-  type AlignmentFlags,
-  type BoardViewport,
   type FlashFeedback,
   type LaneIndex,
-  type PairIndex,
   type RopeLengths,
 } from '../engine';
 import { BoardCanvas } from '../render';
-import type { Particle } from '../runtime';
+import type { BoardSharedValues, Particle } from '../runtime';
 import { RADII, type ThemeId, type ThemePalette } from '../theme';
 
 export interface InteractiveBoardProps {
   readonly palette: ThemePalette;
   readonly themeId: ThemeId;
-  readonly lengths: RopeLengths;
-  readonly target: RopeLengths;
-  readonly band: number;
-  readonly aligned: AlignmentFlags;
+  readonly shared: BoardSharedValues;
   readonly interactive: boolean;
   readonly stripsEnabled: boolean;
   readonly highContrast: boolean;
@@ -36,126 +34,15 @@ export interface InteractiveBoardProps {
   readonly flash: FlashFeedback | null;
   readonly particles: readonly Particle[];
   readonly cancelToken: number;
-  readonly onMoveBob: (lane: LaneIndex, targetLength: number) => void;
-  readonly onMovePair: (pairIndex: PairIndex, delta: number) => void;
+  readonly onRopeTickAudio: () => void;
+  readonly onLaneAligned: (lane: LaneIndex, lengths: RopeLengths) => void;
+  readonly onCommitLengths: (lengths: RopeLengths) => void;
 }
 
-type ActiveDrag =
-  | { readonly kind: 'bob'; readonly lane: LaneIndex; readonly offset: number }
-  | { readonly kind: 'pair'; readonly pairIndex: PairIndex; readonly startX: number; lastX: number };
-
-interface DragVisualState {
-  readonly token: number;
-  readonly activeLane: LaneIndex | null;
-  readonly activePair: PairIndex | null;
-  readonly pairDragOffset: number;
-}
-
-class BoardGestureController {
-  lengths: RopeLengths = ROPE_INITIAL;
-  viewport: BoardViewport = computeBoardViewport(320, 450, BOARD_WIDTH, BOARD_HEIGHT);
-  interactive = false;
-  stripsEnabled = true;
-  cancelToken = 0;
-  drag: ActiveDrag | null = null;
-  onMoveBob: (lane: LaneIndex, targetLength: number) => void = () => {};
-  onMovePair: (pairIndex: PairIndex, delta: number) => void = () => {};
-  onVisualChange: (visual: DragVisualState | null) => void = () => {};
-
-  sync(
-    lengths: RopeLengths,
-    viewport: BoardViewport,
-    interactive: boolean,
-    stripsEnabled: boolean,
-    onMoveBob: (lane: LaneIndex, targetLength: number) => void,
-    onMovePair: (pairIndex: PairIndex, delta: number) => void,
-    onVisualChange: (visual: DragVisualState | null) => void,
-  ): void {
-    this.lengths = lengths;
-    this.viewport = viewport;
-    this.interactive = interactive;
-    this.stripsEnabled = stripsEnabled;
-    this.onMoveBob = onMoveBob;
-    this.onMovePair = onMovePair;
-    this.onVisualChange = onVisualChange;
-  }
-
-  resetForCancel(cancelToken: number): void {
-    this.cancelToken = cancelToken;
-    this.drag = null;
-  }
-
-  clearAndNotify(): void {
-    this.drag = null;
-    this.onVisualChange(null);
-  }
-
-  begin(x: number, y: number): void {
-    if (!this.interactive || this.drag !== null) {
-      return;
-    }
-    const p = screenToLogical(x, y, this.viewport);
-    const hit = hitTestBoard(p.x, p.y, this.lengths, this.stripsEnabled);
-    if (hit.kind === 'pair') {
-      this.drag = {
-        kind: 'pair',
-        pairIndex: hit.pairIndex,
-        startX: p.x,
-        lastX: p.x,
-      };
-      this.onVisualChange({
-        token: this.cancelToken,
-        activeLane: null,
-        activePair: hit.pairIndex,
-        pairDragOffset: 0,
-      });
-    } else {
-      this.drag = {
-        kind: 'bob',
-        lane: hit.lane,
-        offset: hit.offset,
-      };
-      this.onVisualChange({
-        token: this.cancelToken,
-        activeLane: hit.lane,
-        activePair: null,
-        pairDragOffset: 0,
-      });
-    }
-  }
-
-  update(x: number, y: number): void {
-    const drag = this.drag;
-    if (!drag || !this.interactive) {
-      return;
-    }
-    const p = screenToLogical(x, y, this.viewport);
-    if (drag.kind === 'pair') {
-      const dx = (p.x - drag.lastX) * TRANSFER_STRIP_SENSITIVITY;
-      drag.lastX = p.x;
-      this.onVisualChange({
-        token: this.cancelToken,
-        activeLane: null,
-        activePair: drag.pairIndex,
-        pairDragOffset: p.x - drag.startX,
-      });
-      if (Math.abs(dx) > 0) {
-        this.onMovePair(drag.pairIndex, dx);
-      }
-    } else {
-      const targetLen = yToBobLength(p.y - drag.offset);
-      this.onMoveBob(drag.lane, targetLen);
-    }
-  }
-}
-
-export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
+export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function InteractiveBoard({
   palette,
   themeId,
-  lengths,
-  target,
-  band,
-  aligned,
+  shared,
   interactive,
   stripsEnabled,
   highContrast,
@@ -164,104 +51,264 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = ({
   flash,
   particles,
   cancelToken,
-  onMoveBob,
-  onMovePair,
-}) => {
-  const [size, setSize] = useState({ width: 320, height: 450 });
-  const [dragVisual, setDragVisual] = useState<DragVisualState | null>(null);
-  const [controller] = useState(() => new BoardGestureController());
+  onRopeTickAudio,
+  onLaneAligned,
+  onCommitLengths,
+}) {
+    const [size, setSize] = useState({ width: 320, height: 450 });
 
-  const viewport = useMemo(
-    () => computeBoardViewport(size.width, size.height, BOARD_WIDTH, BOARD_HEIGHT),
-    [size.width, size.height],
-  );
-
-  useEffect(() => {
-    controller.sync(
-      lengths,
-      viewport,
-      interactive,
-      stripsEnabled,
-      onMoveBob,
-      onMovePair,
-      setDragVisual,
+    const viewport = useMemo(
+      () => computeBoardViewport(size.width, size.height, BOARD_WIDTH, BOARD_HEIGHT),
+      [size.width, size.height],
     );
-  }, [controller, lengths, viewport, interactive, stripsEnabled, onMoveBob, onMovePair]);
 
-  // Cancel active drag cleanly whenever cancelToken or interactivity changes (no setState in effect).
-  useEffect(() => {
-    controller.resetForCancel(cancelToken);
-  }, [controller, cancelToken, interactive]);
+    // Viewport scalars on UI thread for zero-bridge gesture hit-testing
+    const vpContainerW = useSharedValue(viewport.containerWidth);
+    const vpContainerH = useSharedValue(viewport.containerHeight);
+    const vpScale = useSharedValue(viewport.scale);
+    const vpFittedW = useSharedValue(viewport.fittedWidth);
+    const vpFittedH = useSharedValue(viewport.fittedHeight);
+    const vpOffsetX = useSharedValue(viewport.offsetX);
+    const vpOffsetY = useSharedValue(viewport.offsetY);
 
-  const handleLayout = useCallback(
-    (event: LayoutChangeEvent) => {
-      const { width, height } = event.nativeEvent.layout;
-      if (width > 0 && height > 0) {
-        controller.clearAndNotify();
-        setSize((prev) =>
-          Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
-            ? prev
-            : { width, height },
-        );
-      }
-    },
-    [controller],
-  );
+    // Active pointer drag state strictly on UI thread
+    // dragKind: 0 = none, 1 = bob, 2 = pair
+    const dragKind = useSharedValue(0);
+    const dragLane = useSharedValue(0);
+    const dragPair = useSharedValue(0);
+    const dragOffset = useSharedValue(0);
+    const dragStartX = useSharedValue(0);
+    const dragLastX = useSharedValue(0);
+    const lastAudioMs = useSharedValue(0);
 
-  const panGesture = useMemo(
-    () =>
-      Gesture.Pan()
-        .runOnJS(true)
-        .maxPointers(1)
-        .minDistance(0)
-        .onBegin((e) => controller.begin(e.x, e.y))
-        .onUpdate((e) => controller.update(e.x, e.y))
-        .onFinalize(() => controller.clearAndNotify()),
-    [controller],
-  );
+    useEffect(() => {
+      vpContainerW.value = viewport.containerWidth;
+      vpContainerH.value = viewport.containerHeight;
+      vpScale.value = viewport.scale;
+      vpFittedW.value = viewport.fittedWidth;
+      vpFittedH.value = viewport.fittedHeight;
+      vpOffsetX.value = viewport.offsetX;
+      vpOffsetY.value = viewport.offsetY;
+    }, [
+      viewport,
+      vpContainerW,
+      vpContainerH,
+      vpScale,
+      vpFittedW,
+      vpFittedH,
+      vpOffsetX,
+      vpOffsetY,
+    ]);
 
-  const visualActive = interactive && dragVisual?.token === cancelToken ? dragVisual : null;
+    useEffect(() => {
+      dragKind.value = 0;
+      shared.activeLane.value = -1;
+      shared.activePair.value = -1;
+      shared.pairDragOffset.value = 0;
+    }, [cancelToken, interactive, dragKind, shared]);
 
-  return (
-    <View
-      testID="game-board"
-      onLayout={handleLayout}
-      accessible
-      accessibilityLabel="Three connected weights on shared rope. Drag any lane vertically or slide the transfer strips to align all three weights with their target zones."
-      style={[
-        styles.container,
-        {
-          backgroundColor: palette.soft,
-          borderColor: palette.line,
-        },
-      ]}
-    >
-      <GestureDetector gesture={panGesture}>
-        <View style={StyleSheet.absoluteFill}>
-          <BoardCanvas
-            viewport={viewport}
-            snapshot={{
-              lengths,
-              target,
-              band,
-              aligned,
-              activeLane: visualActive?.activeLane ?? null,
-              activePair: visualActive?.activePair ?? null,
-              pairDragOffset: visualActive?.pairDragOffset ?? 0,
-              stripsEnabled,
-              highContrast,
-              reducedMotion,
-              themeId,
-              flash,
-              isTutorial,
-              particles,
-            }}
-          />
-        </View>
-      </GestureDetector>
-    </View>
-  );
-};
+    const handleLayout = useCallback(
+      (event: LayoutChangeEvent) => {
+        const { width, height } = event.nativeEvent.layout;
+        if (width > 0 && height > 0) {
+          dragKind.value = 0;
+          shared.activeLane.value = -1;
+          shared.activePair.value = -1;
+          shared.pairDragOffset.value = 0;
+          setSize((prev) =>
+            Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+              ? prev
+              : { width, height },
+          );
+        }
+      },
+      [dragKind, shared],
+    );
+
+    const panGesture = useMemo(
+      () =>
+        Gesture.Pan()
+          .maxPointers(1)
+          .minDistance(0)
+          .onBegin((e) => {
+            'worklet';
+            if (shared.interactive.value === 0 || dragKind.value !== 0) {
+              return;
+            }
+            const vp = {
+              containerWidth: vpContainerW.value,
+              containerHeight: vpContainerH.value,
+              logicalWidth: BOARD_WIDTH,
+              logicalHeight: BOARD_HEIGHT,
+              scale: vpScale.value,
+              fittedWidth: vpFittedW.value,
+              fittedHeight: vpFittedH.value,
+              offsetX: vpOffsetX.value,
+              offsetY: vpOffsetY.value,
+            };
+            const p = screenToLogical(e.x, e.y, vp);
+            const current: RopeLengths = [shared.len0.value, shared.len1.value, shared.len2.value];
+            const hit = hitTestBoard(p.x, p.y, current, shared.stripsEnabled.value === 1);
+            if (hit.kind === 'pair') {
+              dragKind.value = 2;
+              dragPair.value = hit.pairIndex;
+              dragStartX.value = p.x;
+              dragLastX.value = p.x;
+              shared.activePair.value = hit.pairIndex;
+              shared.activeLane.value = -1;
+              shared.pairDragOffset.value = 0;
+            } else {
+              dragKind.value = 1;
+              dragLane.value = hit.lane;
+              dragOffset.value = hit.offset;
+              shared.activeLane.value = hit.lane;
+              shared.activePair.value = -1;
+              shared.pairDragOffset.value = 0;
+            }
+          })
+          .onUpdate((e) => {
+            'worklet';
+            if (dragKind.value === 0 || shared.interactive.value === 0) {
+              return;
+            }
+            const vp = {
+              containerWidth: vpContainerW.value,
+              containerHeight: vpContainerH.value,
+              logicalWidth: BOARD_WIDTH,
+              logicalHeight: BOARD_HEIGHT,
+              scale: vpScale.value,
+              fittedWidth: vpFittedW.value,
+              fittedHeight: vpFittedH.value,
+              offsetX: vpOffsetX.value,
+              offsetY: vpOffsetY.value,
+            };
+            const p = screenToLogical(e.x, e.y, vp);
+            const current: RopeLengths = [shared.len0.value, shared.len1.value, shared.len2.value];
+            let next: RopeLengths = current;
+            let moved = 0;
+
+            if (dragKind.value === 2) {
+              const dx = (p.x - dragLastX.value) * TRANSFER_STRIP_SENSITIVITY;
+              dragLastX.value = p.x;
+              shared.pairDragOffset.value = p.x - dragStartX.value;
+              if (Math.abs(dx) > 0) {
+                const from = dragPair.value as LaneIndex;
+                const to = (dragPair.value + 1) as LaneIndex;
+                const res = movePair(current, from, to, dx);
+                next = res.lengths;
+                moved = Math.abs(res.actual);
+              }
+            } else {
+              const targetLen = yToBobLength(p.y - dragOffset.value);
+              const res = moveBob(current, dragLane.value as LaneIndex, targetLen);
+              next = res.lengths;
+              moved = Math.abs(res.consumed);
+            }
+
+            if (moved > 0) {
+              shared.len0.value = next[0];
+              shared.len1.value = next[1];
+              shared.len2.value = next[2];
+
+              const target: RopeLengths = [
+                shared.target0.value,
+                shared.target1.value,
+                shared.target2.value,
+              ];
+              const nextAligned = computeAligned(next, target, shared.band.value);
+              const prev0 = shared.aligned0.value === 1;
+              const prev1 = shared.aligned1.value === 1;
+              const prev2 = shared.aligned2.value === 1;
+
+              shared.aligned0.value = nextAligned[0] ? 1 : 0;
+              shared.aligned1.value = nextAligned[1] ? 1 : 0;
+              shared.aligned2.value = nextAligned[2] ? 1 : 0;
+
+              const now = Date.now();
+              if (now - lastAudioMs.value >= 105) {
+                lastAudioMs.value = now;
+                scheduleOnRN(onRopeTickAudio);
+              }
+
+              if (nextAligned[0] && !prev0) {
+                scheduleOnRN(onLaneAligned, 0, next);
+              } else if (nextAligned[1] && !prev1) {
+                scheduleOnRN(onLaneAligned, 1, next);
+              } else if (nextAligned[2] && !prev2) {
+                scheduleOnRN(onLaneAligned, 2, next);
+              }
+            }
+          })
+          .onFinalize(() => {
+            'worklet';
+            const wasDragging = dragKind.value !== 0;
+            dragKind.value = 0;
+            shared.activeLane.value = -1;
+            shared.activePair.value = -1;
+            shared.pairDragOffset.value = 0;
+            if (wasDragging) {
+              const finalLengths: RopeLengths = [
+                shared.len0.value,
+                shared.len1.value,
+                shared.len2.value,
+              ];
+              scheduleOnRN(onCommitLengths, finalLengths);
+            }
+          }),
+      [
+        shared,
+        dragKind,
+        dragLane,
+        dragPair,
+        dragOffset,
+        dragStartX,
+        dragLastX,
+        lastAudioMs,
+        vpContainerW,
+        vpContainerH,
+        vpScale,
+        vpFittedW,
+        vpFittedH,
+        vpOffsetX,
+        vpOffsetY,
+        onRopeTickAudio,
+        onLaneAligned,
+        onCommitLengths,
+      ],
+    );
+
+    return (
+      <View
+        testID="game-board"
+        onLayout={handleLayout}
+        accessible
+        accessibilityLabel="Three connected weights on shared rope. Drag any lane vertically or slide the transfer strips to align all three weights with their target zones."
+        style={[
+          styles.container,
+          {
+            backgroundColor: palette.soft,
+            borderColor: palette.line,
+          },
+        ]}
+      >
+        <GestureDetector gesture={panGesture}>
+          <View style={StyleSheet.absoluteFill}>
+            <BoardCanvas
+              shared={shared}
+              viewport={viewport}
+              themeId={themeId}
+              highContrast={highContrast}
+              reducedMotion={reducedMotion}
+              stripsEnabled={stripsEnabled}
+              isTutorial={isTutorial}
+              flash={flash}
+              particles={particles}
+            />
+          </View>
+        </GestureDetector>
+      </View>
+    );
+  });
 
 const styles = StyleSheet.create({
   container: {

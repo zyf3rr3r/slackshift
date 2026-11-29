@@ -1,37 +1,27 @@
-# Handoff: M0–M4 SLACKSHIFT Native Implementation & Preview APK
+# Handoff: SLACKSHIFT Native — M0–M5 Optimization, Smoothness & Global Leaderboard
 
-- **Task ID:** M0–M4 unified native build (single-agent execution after Codex transport outage)
+- **Task ID:** M0–M4 native baseline + M5 size/performance/global leaderboard upgrade
 - **Owner:** Antigravity
 - **Branch:** `feat/slackshift-native`
 - **Base SHA:** `0c4a840` (`docs: establish Slackshift native baseline`)
-- **Implementation SHA:** `fed2b5b` (`feat: implement SLACKSHIFT Native Expo + Skia app with full parity suite`), followed by Windows CMake plugin + final handoff commit on `feat/slackshift-native`
+- **Prior Implementation SHAs:** `fed2b5b`, `44db1c1`
 
-## Scope & Architecture
-Implemented the complete offline Android-first React Native + Expo + TypeScript + Skia port of `reference/slackshift-2.html` (`SHA-256: bbbbf21ce57d1f92c8709907ccdc0da9338fa6e372ff58dbe4633bea89fcdf7f`) as documented in [ADR-0001](../ADR-0001-architecture.md):
-
-- **Pure Engine (`src/engine/`):** `types.ts`, `constants.ts`, `rng.ts`, `transfers.ts`, `gates.ts`, `coordinates.ts`, `game.ts` (zero RN imports; exact `movePair` / asymmetric 3-step `moveBob`, uint32 LCG, gate difficulty/band/period, `<12` target fallback, scoring/combo cap, practice mode, `dt <= 0.05s` clamp, tutorial rules, and shared aspect-fit viewport mapping).
-- **Runtime & Render Contract (`src/runtime/`):** `render-contract.ts` (`BoardRenderSnapshot`, `DemoRenderSnapshot`, `Particle`), `particles.ts` (bounded visual-only burst particles separated from game RNG).
-- **Services (`src/services/`):** `storage.ts` (versioned `AsyncStorage` JSON under `slackshift.native.v1`, serialized write queue, corrupt/partial recovery, crash checkpoint folding once per run, reset records without clearing settings), `audio.ts` (bundled offline PCM WAV players via `expo-audio`, throttled `ropeTick` at 105ms, microphone permission disabled), `haptics.ts` (`expo-haptics` edge-triggered feedback).
-- **Skia Renderer & Palettes (`src/render/`, `src/theme/`):** `BoardCanvas.tsx`, `DemoCanvas.tsx`, `skia-helpers.ts`, `palettes.ts` (`workshop`, `titanium`, `porcelain`, `crystal` with WCAG AA contrast verified), `tokens.ts`.
-- **Native UI & Shell (`src/ui/`, `App.tsx`):** `HomeScreen.tsx`, `HomeDemo.tsx`, `GameScreen.tsx`, `InteractiveBoard.tsx`, `Modals.tsx` (Pause, Results, Lesson Complete, Settings including accessible `+/-` step buttons, Materials, Records with copy/share/reset confirmation), `Button.tsx` (48dp targets), `ModalShell.tsx`, `App.tsx` (`AppState` background pause + checkpoint, Android `BackHandler`, monotonic `requestAnimationFrame` clock).
-- **Assets & Tooling:** Original generated PCM WAV audio in `assets/audio/*.wav`, original icon/adaptive foreground/splash PNGs in `assets/`, Maestro smoke flow in `.maestro/smoke-flow.yaml`, Windows Ninja `MAX_PATH` plugin in `plugins/withWindowsCmakePath.js`.
-
-## Installed Stack & Verified Versions
-- `expo`: `~58.1.0`
-- `react`: `19.3.0`
-- `react-native`: `0.88.1`
-- `@shopify/react-native-skia`: `2.14.0`
-- `react-native-reanimated`: `4.7.1`
-- `react-native-gesture-handler`: `~3.3.0`
-- `react-native-worklets`: `0.13.0`
-- `react-native-safe-area-context`: `~5.11.1`
-- `@react-native-async-storage/async-storage`: `2.2.0`
-- `expo-audio`: `~58.0.12`
-- `expo-haptics`: `~58.0.8`
-- `expo-clipboard`: `~58.0.4`
-- `expo-splash-screen`: `~58.0.15`
-- `expo-asset`: `~58.0.21`
-- `typescript`: `~6.0.3`
+## Scope & Changes in This Pass
+1. **Android APK Size Reduction (`62.90 MB` → `17.88 MB`, -71.6%):**
+   - Created `plugins/withAndroidOptimization.js` (superseding `plugins/withWindowsCmakePath.js`) to configure `reactNativeArchitectures=arm64-v8a`, `android.enableMinifyInReleaseBuilds=true`, `android.enableShrinkResourcesInReleaseBuilds=true`, `expo.gif.enabled=false`, `expo.webp.enabled=false`, `expo.useLegacyPackaging=true`, and Windows CMake `-DCMAKE_OBJECT_PATH_MAX=240` + `C:/s` staging directory.
+   - Added `apk:preview` and `aab:production` scripts in `package.json`.
+2. **60/120 FPS UI-Thread Worklets & Skia SharedValue Pipeline:**
+   - Added `'worklet';` directives to pure math helpers in `src/engine/` (`constants.ts`, `transfers.ts`, `coordinates.ts`, `gates.ts`) with zero React Native imports and identical fixture behavior.
+   - Added `src/runtime/board-shared.ts` (`BoardSharedValues`, `DemoSharedValues`, `makeMutable` bridge).
+   - Refactored `src/render/BoardCanvas.tsx`, `src/render/DemoCanvas.tsx`, and `src/render/skia-helpers.ts` to derive weight transforms, pulley rotations, braided rope dash phases, target zones, arrows, checkmarks, and transfer thumbs directly via `useDerivedValue` + `React.memo`.
+   - Removed `.runOnJS(true)` from `Gesture.Pan()` in `src/ui/InteractiveBoard.tsx` and `src/ui/HomeDemo.tsx`, executing drags on the UI thread and notifying JS via `scheduleOnRN` only for throttled audio/haptics/alignment/sync.
+   - Converted `GameScreen.tsx` countdown bar to Reanimated `Animated.View` + `useAnimatedStyle` and throttled `App.tsx` React HUD commits to discrete events and 0.1s timer boundaries.
+3. **Firebase Firestore Global Leaderboard (Zero Native SDK Bloat):**
+   - Created `firestore.rules` (public read, `request.auth.uid == docId` owner writes, handle regex, `score <= clears * 30`, monotonic personal-best updates) and `docs/FIREBASE_LEADERBOARD_SETUP.md`.
+   - Created `src/services/leaderboard.ts` (Anonymous Auth REST + Firestore REST `runQuery`/`PATCH`, 8s timeout, `validateHandle`).
+   - Upgraded `src/services/storage.ts` from schema `v1` → `v2` (lossless migration adding `profile`, `firebaseSession`, `pendingSubmissions`, `leaderboardCache`).
+   - Created `src/ui/LeaderboardModal.tsx` (Workshop, Titanium, Porcelain, Crystal support, tabular columns, inline handle editor, mode tabs, `FlatList`, pinned rank footer, and Loading/Empty/Offline+Cached/Unconfigured states).
+   - Wired Global button on `HomeScreen.tsx`, opt-in toggle in `SettingsModal`, and sync status + standings shortcut in `ResultsModal`.
 
 ## Verification & Observed Results
 
@@ -39,25 +29,21 @@ Implemented the complete offline Android-first React Native + Expo + TypeScript 
 |---|---|---|
 | TypeScript strict check | `npm run typecheck` | **PASSED** (0 errors) |
 | ESLint | `npm run lint` | **PASSED** (0 errors, 0 warnings) |
-| Jest parity & stress suite | `npm run test:ci` | **PASSED** (4/4 suites, 26/26 tests: 189 reference fixtures, 15-gate HTML comparison, 12,000-move stress invariants, storage resilience, WCAG AA contrast) |
-| Expo diagnostics | `npx expo-doctor` | **PASSED** (20/20 checks passed) |
-| Android release APK | `.\gradlew.bat assembleRelease "-PreactNativeArchitectures=arm64-v8a,armeabi-v7a" --no-daemon` | **PASSED** (`BUILD SUCCESSFUL in 5m 53s`, 580 tasks executed) |
-| AndroidManifest permission audit | `Get-Content android\app\src\main\AndroidManifest.xml` | **VERIFIED** (`RECORD_AUDIO`, `CAMERA`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`, `READ_EXTERNAL_STORAGE`, `WRITE_EXTERNAL_STORAGE` explicitly marked `tools:node="remove"`) |
+| Jest parity & leaderboard suite | `npm run test:ci` | **PASSED** (5/5 suites, 32/32 tests: all 189 reference fixtures, 15-gate HTML comparison, 12,000-move stress invariants, v1→v2 storage migration, Firebase REST/queue tests, 4-theme WCAG AA contrast) |
+| Expo diagnostics | `$env:EXPO_NO_DOTENV="1"; npx expo-doctor` | **PASSED** (20/20 checks passed) |
+| Android release APK | `.\gradlew.bat assembleRelease --no-daemon` | **PASSED** (`BUILD SUCCESSFUL in 6m 18s`, 569 tasks) |
+| Hermes bundle env check | Verified `index.android.bundle` | **VERIFIED** (`AIzaSy...` API key + `firestore.googleapis.com` embedded) |
 
-### APK Artifact Details
+### Compact APK Artifact Details
 - **Gradle output:** `android/app/build/outputs/apk/release/app-release.apk`
 - **Preview copy (gitignored `dist/`):** `dist/slackshift-preview.apk`
-- **Size:** `62.9 MB` (`65,955,348` bytes)
-- **SHA-256:** `616ca9fe0d055a36a9171b1b41e39acc0195e14357a72c9027711afe4f74ca29`
-- **Signing note:** Signed with the local Android debug keystore (`signingConfigs.debug` per Expo CNG release template) for internal sideloading preview (`adb install -r`). **Not production-signed:** before Play Store submission, configure an owner-held release keystore and build an AAB (`.\gradlew.bat bundleRelease` or `eas build --platform android --profile production`).
+- **Size:** `17.88 MB` (`18,753,448` bytes — down from `62.90 MB` / `65,955,348` bytes)
+- **SHA-256:** `9f07d89eda9c9c69b37c845f3319253d3be9a33bf03a97f7c4737fe61b363f1f`
+- **Signing note:** Signed with local Android debug keystore for preview sideloading (`adb install -r`). Production Play Store release requires an owner keystore + `npm run aab:production`.
 
-## Not Run (Requires Device / Emulator)
-- **NOT RUN:** Physical Android phone sideload & offline airplane-mode playtest (no ADB device connected: `adb devices` returned empty).
-- **NOT RUN:** Maestro E2E `.maestro/smoke-flow.yaml` and emulator screenshots (no Android AVD configured on host).
-- **NOT RUN:** Real-device frame-time profiling (Perfetto p50/p95) and audio/haptics physical inspection.
+## Not Run (Requires Physical Device / Live Firebase Rules)
+- **NOT RUN:** Physical Android phone playtest, 60/120 FPS Perfetto frame-time measurement, and live Firebase Firestore read/write test against published `firestore.rules` (no ADB device connected on host).
 
-## Next Action for Product Owner
-1. Connect an Android phone with USB debugging enabled (or start an AVD) and sideload:
-   `adb install -r C:\Projects\slackshift\dist\slackshift-preview.apk`
-2. Playtest Normal, Expert, Practice, Tutorial, all 4 material finishes, pause/back/background resume, records copy/share/reset, and airplane-mode offline launch.
-3. Merge `feat/slackshift-native` to `main` once satisfied.
+## Owner Action Required Before Live Global Sync
+1. Paste [`firestore.rules`](../../firestore.rules) into **Firebase Console → Firestore Database → Rules → Publish** (and verify Anonymous Auth is enabled under **Authentication → Sign-in method**).
+2. Sideload `C:\Projects\slackshift\dist\slackshift-preview.apk` onto your Android phone via `adb install -r`.

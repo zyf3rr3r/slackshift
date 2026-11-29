@@ -27,7 +27,7 @@
       ]
     },
     "plugins": [
-      "./plugins/withWindowsCmakePath",
+      "./plugins/withAndroidOptimization",
       [
         "expo-splash-screen",
         {

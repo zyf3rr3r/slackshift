@@ -91,7 +91,9 @@ export interface ResultsModalProps {
   readonly misses: number;
   readonly elapsed: number;
   readonly reducedMotion: boolean;
+  readonly globalSyncText?: string | null;
   readonly onRetry: () => void;
+  readonly onOpenLeaderboard?: () => void;
   readonly onGoHome: () => void;
 }
 
@@ -106,7 +108,9 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
   misses,
   elapsed,
   reducedMotion,
+  globalSyncText,
   onRetry,
+  onOpenLeaderboard,
   onGoHome,
 }) => {
   const accuracy = Math.round((100 * clears) / Math.max(1, clears + misses));
@@ -130,6 +134,9 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
           {accuracy}%
         </Text>
       </View>
+      {globalSyncText ? (
+        <Text style={[TYPE.caption, { color: palette.muted }]}>{globalSyncText}</Text>
+      ) : null}
       <CraftButton
         testID="results-retry-btn"
         label="Try again"
@@ -138,6 +145,15 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
         reducedMotion={reducedMotion}
         onPress={onRetry}
       />
+      {onOpenLeaderboard ? (
+        <CraftButton
+          testID="results-leaderboard-btn"
+          label="Global standings"
+          palette={palette}
+          reducedMotion={reducedMotion}
+          onPress={onOpenLeaderboard}
+        />
+      ) : null}
       <CraftButton
         testID="results-home-btn"
         label="Return home"
@@ -196,12 +212,14 @@ export interface SettingsModalProps {
   readonly palette: ThemePalette;
   readonly settings: UserSettings;
   readonly stepButtonsEnabled: boolean;
+  readonly leaderboardOptIn: boolean;
   readonly storageError: string | null;
   readonly onToggleSetting: (
     key: 'sound' | 'haptics' | 'reducedMotion' | 'highContrast' | 'strips',
     value: boolean,
   ) => void;
   readonly onToggleStepButtons: (value: boolean) => void;
+  readonly onToggleLeaderboardOptIn: (value: boolean) => void;
   readonly onClose: () => void;
 }
 
@@ -210,13 +228,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   palette,
   settings,
   stepButtonsEnabled,
+  leaderboardOptIn,
   storageError,
   onToggleSetting,
   onToggleStepButtons,
+  onToggleLeaderboardOptIn,
   onClose,
 }) => {
   const rows: readonly {
-    readonly key: 'sound' | 'haptics' | 'reducedMotion' | 'highContrast' | 'strips' | 'steps';
+    readonly key:
+      | 'sound'
+      | 'haptics'
+      | 'reducedMotion'
+      | 'highContrast'
+      | 'strips'
+      | 'steps'
+      | 'leaderboardOptIn';
     readonly label: string;
     readonly value: boolean;
     readonly onChange: (v: boolean) => void;
@@ -256,6 +283,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       label: 'Accessible +/- step buttons',
       value: stepButtonsEnabled,
       onChange: onToggleStepButtons,
+    },
+    {
+      key: 'leaderboardOptIn',
+      label: 'Share bests to global leaderboard',
+      value: leaderboardOptIn,
+      onChange: onToggleLeaderboardOptIn,
     },
   ];
 

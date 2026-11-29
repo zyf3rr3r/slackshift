@@ -1,9 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { formatDuration, type Mode } from '../engine';
 import { isThemeId, type ThemeId } from '../theme';
+import type {
+  FirebaseSession,
+  LeaderboardEntry,
+  PendingLeaderboardSubmission,
+} from './leaderboard';
 
 export const STORAGE_KEY = 'slackshift.native.v1';
-export const STORAGE_SCHEMA_VERSION = 1;
+export const STORAGE_SCHEMA_VERSION = 2;
 
 export interface UserSettings {
   readonly theme: ThemeId;
@@ -13,6 +18,16 @@ export interface UserSettings {
   readonly highContrast: boolean;
   readonly strips: boolean;
   readonly mode: Mode;
+}
+
+export interface PlayerProfile {
+  readonly handle: string;
+  readonly leaderboardOptIn: boolean;
+}
+
+export interface CachedLeaderboard {
+  readonly fetchedAtMs: number;
+  readonly entries: readonly LeaderboardEntry[];
 }
 
 export interface LocalRecords {
@@ -43,6 +58,10 @@ export interface PersistedData {
   readonly settings: UserSettings;
   readonly records: LocalRecords;
   readonly pendingCheckpoint: RunCheckpoint | null;
+  readonly profile: PlayerProfile;
+  readonly firebaseSession: FirebaseSession | null;
+  readonly pendingSubmissions: Record<Mode, PendingLeaderboardSubmission | null>;
+  readonly leaderboardCache: Record<Mode, CachedLeaderboard | null>;
 }
 
 export interface KeyValueStore {
@@ -85,12 +104,39 @@ export function createEmptyRecords(): LocalRecords {
   };
 }
 
+export function createDefaultProfile(): PlayerProfile {
+  return {
+    handle: '',
+    leaderboardOptIn: true,
+  };
+}
+
+export function createEmptyPendingSubmissions(): Record<Mode, PendingLeaderboardSubmission | null> {
+  return {
+    normal: null,
+    expert: null,
+    practice: null,
+  };
+}
+
+export function createEmptyLeaderboardCache(): Record<Mode, CachedLeaderboard | null> {
+  return {
+    normal: null,
+    expert: null,
+    practice: null,
+  };
+}
+
 export function createDefaultPersistedData(osReducedMotion: boolean = false): PersistedData {
   return {
     schemaVersion: STORAGE_SCHEMA_VERSION,
     settings: createDefaultSettings(osReducedMotion),
     records: createEmptyRecords(),
     pendingCheckpoint: null,
+    profile: createDefaultProfile(),
+    firebaseSession: null,
+    pendingSubmissions: createEmptyPendingSubmissions(),
+    leaderboardCache: createEmptyLeaderboardCache(),
   };
 }
 
@@ -134,6 +180,102 @@ function validateCheckpoint(raw: unknown): RunCheckpoint | null {
   };
 }
 
+function validateFirebaseSession(raw: unknown): FirebaseSession | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (
+    typeof obj.uid !== 'string' ||
+    typeof obj.idToken !== 'string' ||
+    typeof obj.refreshToken !== 'string' ||
+    typeof obj.expiresAtMs !== 'number' ||
+    !Number.isFinite(obj.expiresAtMs) ||
+    !obj.uid ||
+    !obj.refreshToken
+  ) {
+    return null;
+  }
+  return {
+    uid: obj.uid,
+    idToken: obj.idToken,
+    refreshToken: obj.refreshToken,
+    expiresAtMs: obj.expiresAtMs,
+  };
+}
+
+function validateSubmission(raw: unknown, expectedMode: Mode): PendingLeaderboardSubmission | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj.mode !== expectedMode || typeof obj.handle !== 'string' || !obj.handle.trim()) {
+    return null;
+  }
+  const clears = safeNonNegativeInt(obj.clears);
+  const score = safeNonNegativeInt(obj.score);
+  if (score > clears * 30) {
+    return null;
+  }
+  return {
+    mode: expectedMode,
+    handle: obj.handle.trim().slice(0, 16),
+    score,
+    clears,
+    misses: safeNonNegativeInt(obj.misses),
+    accuracy: Math.min(100, safeNonNegativeInt(obj.accuracy)),
+    elapsedSeconds: safeNonNegativeFloat(obj.elapsedSeconds),
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
+  };
+}
+
+function validateEntry(raw: unknown, expectedMode: Mode): LeaderboardEntry | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.uid !== 'string' || !obj.uid || typeof obj.handle !== 'string' || obj.mode !== expectedMode) {
+    return null;
+  }
+  const clears = safeNonNegativeInt(obj.clears);
+  const score = safeNonNegativeInt(obj.score);
+  if (score > clears * 30) {
+    return null;
+  }
+  return {
+    uid: obj.uid,
+    handle: obj.handle,
+    mode: expectedMode,
+    score,
+    clears,
+    misses: safeNonNegativeInt(obj.misses),
+    accuracy: Math.min(100, safeNonNegativeInt(obj.accuracy)),
+    elapsedSeconds: safeNonNegativeFloat(obj.elapsedSeconds),
+    updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : '',
+  };
+}
+
+function validateCachedLeaderboard(raw: unknown, expectedMode: Mode): CachedLeaderboard | null {
+  if (!raw || typeof raw !== 'object') {
+    return null;
+  }
+  const obj = raw as Record<string, unknown>;
+  if (typeof obj.fetchedAtMs !== 'number' || !Number.isFinite(obj.fetchedAtMs) || !Array.isArray(obj.entries)) {
+    return null;
+  }
+  const entries: LeaderboardEntry[] = [];
+  for (const item of obj.entries) {
+    const valid = validateEntry(item, expectedMode);
+    if (valid) {
+      entries.push(valid);
+    }
+  }
+  return {
+    fetchedAtMs: obj.fetchedAtMs,
+    entries,
+  };
+}
+
 export function applyRunToRecords(
   records: LocalRecords,
   run: {
@@ -173,7 +315,8 @@ export function validatePersistedData(
   }
 
   const obj = raw as Record<string, unknown>;
-  let repaired = obj.schemaVersion !== STORAGE_SCHEMA_VERSION;
+  const isV1Migration = obj.schemaVersion === 1;
+  let repaired = obj.schemaVersion !== STORAGE_SCHEMA_VERSION && !isV1Migration;
 
   const rawSettings =
     obj.settings && typeof obj.settings === 'object'
@@ -231,12 +374,47 @@ export function validatePersistedData(
 
   const pendingCheckpoint = validateCheckpoint(obj.pendingCheckpoint);
 
+  const rawProfile =
+    obj.profile && typeof obj.profile === 'object'
+      ? (obj.profile as Record<string, unknown>)
+      : null;
+  const profile: PlayerProfile = {
+    handle: typeof rawProfile?.handle === 'string' ? rawProfile.handle.trim().slice(0, 16) : '',
+    leaderboardOptIn: safeBoolean(rawProfile?.leaderboardOptIn, true),
+  };
+
+  const firebaseSession = validateFirebaseSession(obj.firebaseSession);
+
+  const rawPending =
+    obj.pendingSubmissions && typeof obj.pendingSubmissions === 'object'
+      ? (obj.pendingSubmissions as Record<string, unknown>)
+      : null;
+  const pendingSubmissions: Record<Mode, PendingLeaderboardSubmission | null> = {
+    normal: validateSubmission(rawPending?.normal, 'normal'),
+    expert: validateSubmission(rawPending?.expert, 'expert'),
+    practice: validateSubmission(rawPending?.practice, 'practice'),
+  };
+
+  const rawCache =
+    obj.leaderboardCache && typeof obj.leaderboardCache === 'object'
+      ? (obj.leaderboardCache as Record<string, unknown>)
+      : null;
+  const leaderboardCache: Record<Mode, CachedLeaderboard | null> = {
+    normal: validateCachedLeaderboard(rawCache?.normal, 'normal'),
+    expert: validateCachedLeaderboard(rawCache?.expert, 'expert'),
+    practice: validateCachedLeaderboard(rawCache?.practice, 'practice'),
+  };
+
   return {
     data: {
       schemaVersion: STORAGE_SCHEMA_VERSION,
       settings,
       records,
       pendingCheckpoint,
+      profile,
+      firebaseSession,
+      pendingSubmissions,
+      leaderboardCache,
     },
     repaired,
   };
@@ -253,8 +431,8 @@ export function formatPlaytestLog(records: LocalRecords): string {
 }
 
 /**
- * Serialized local storage repository with crash-resilient checkpoint recovery
- * and exactly-once run commit accounting.
+ * Serialized local storage repository with v1->v2 migration, crash-resilient
+ * checkpoint recovery, offline leaderboard queue, and exactly-once commits.
  */
 export class SlackshiftStorage {
   private readonly store: KeyValueStore;
@@ -298,9 +476,6 @@ export class SlackshiftStorage {
       let data = validated.data;
       let recoveredCheckpoint = false;
 
-      // Crash-recovery policy: if a previous session terminated while an active
-      // run was in flight, fold its last checkpoint into cumulative records once
-      // and clear the checkpoint so it is never double-counted.
       if (data.pendingCheckpoint) {
         const mergedRecords = applyRunToRecords(data.records, data.pendingCheckpoint);
         data = {
@@ -393,11 +568,57 @@ export class SlackshiftStorage {
     };
   }
 
+  queuePendingSubmission(
+    data: PersistedData,
+    submission: PendingLeaderboardSubmission,
+  ): PersistedData {
+    const existing = data.pendingSubmissions[submission.mode];
+    if (existing && existing.score > submission.score) {
+      return data;
+    }
+    return {
+      ...data,
+      pendingSubmissions: {
+        ...data.pendingSubmissions,
+        [submission.mode]: submission,
+      },
+    };
+  }
+
+  clearPendingSubmission(data: PersistedData, mode: Mode): PersistedData {
+    if (data.pendingSubmissions[mode] === null) {
+      return data;
+    }
+    return {
+      ...data,
+      pendingSubmissions: {
+        ...data.pendingSubmissions,
+        [mode]: null,
+      },
+    };
+  }
+
+  updateLeaderboardCache(
+    data: PersistedData,
+    mode: Mode,
+    entries: readonly LeaderboardEntry[],
+    fetchedAtMs: number = Date.now(),
+  ): PersistedData {
+    return {
+      ...data,
+      leaderboardCache: {
+        ...data.leaderboardCache,
+        [mode]: { fetchedAtMs, entries },
+      },
+    };
+  }
+
   resetRecordsOnly(data: PersistedData): PersistedData {
     return {
       ...data,
       records: createEmptyRecords(),
       pendingCheckpoint: null,
+      pendingSubmissions: createEmptyPendingSubmissions(),
     };
   }
 }

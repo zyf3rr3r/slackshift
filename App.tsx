@@ -13,6 +13,8 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
+  clamp,
+  computeAligned,
   createInitialState,
   createRuntimeSeed,
   stepGame,
@@ -21,21 +23,35 @@ import {
   type LaneIndex,
   type Mode,
   type PairIndex,
+  type RopeLengths,
   type RunState,
 } from './src/engine';
-import { spawnBurstParticles, stepParticles, type Particle } from './src/runtime';
 import {
+  createBoardSharedValues,
+  setBoardTimerFraction,
+  spawnBurstParticles,
+  stepParticles,
+  syncBoardGateOnly,
+  syncBoardPrefs,
+  syncBoardSharedFromState,
+  type Particle,
+} from './src/runtime';
+import {
+  FirebaseLeaderboardService,
   HapticsService,
   SlackshiftStorage,
   SoundService,
   createDefaultPersistedData,
   formatPlaytestLog,
+  type LeaderboardEntry,
+  type PendingLeaderboardSubmission,
   type PersistedData,
 } from './src/services';
 import { RADII, TYPE, getPalette, type ThemeId } from './src/theme';
 import {
   GameScreen,
   HomeScreen,
+  LeaderboardModal,
   LessonCompleteModal,
   PauseModal,
   RecordsModal,
@@ -45,13 +61,25 @@ import {
   ThemesModal,
 } from './src/ui';
 
-type OverlayModal = 'none' | 'settings' | 'themes' | 'records' | 'resetConfirm';
+type OverlayModal = 'none' | 'settings' | 'themes' | 'records' | 'resetConfirm' | 'leaderboard';
+
+function formatCachedAge(fetchedAtMs: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - fetchedAtMs) / 1000));
+  if (diffSec < 60) return 'just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  return `${Math.floor(hrs / 24)}d ago`;
+}
 
 export default function App() {
   const [services] = useState(() => ({
     storage: new SlackshiftStorage(),
     sound: new SoundService(),
     haptics: new HapticsService(),
+    leaderboard: new FirebaseLeaderboardService(),
+    boardShared: createBoardSharedValues(),
   }));
 
   const [persisted, setPersisted] = useState<PersistedData>(() => createDefaultPersistedData(false));
@@ -66,6 +94,22 @@ export default function App() {
   const [particles, setParticles] = useState<readonly Particle[]>([]);
   const particlesRef = useRef<readonly Particle[]>(particles);
 
+  const [overlay, setOverlay] = useState<OverlayModal>('none');
+  const [returnToPauseOnSettingsClose, setReturnToPauseOnSettingsClose] = useState(false);
+  const [cancelToken, setCancelToken] = useState(0);
+  const [previousBestAtRunStart, setPreviousBestAtRunStart] = useState(0);
+  const [toastText, setToastText] = useState<string | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const [lbMode, setLbMode] = useState<Mode>('normal');
+  const [lbLoading, setLbLoading] = useState(false);
+  const [lbError, setLbError] = useState<string | null>(null);
+  const [lbEntries, setLbEntries] = useState<readonly LeaderboardEntry[]>([]);
+  const [lbCachedAge, setLbCachedAge] = useState<string | null>(null);
+  const [resultsSyncText, setResultsSyncText] = useState<string | null>(null);
+
+  const lastFrameMsRef = useRef<number | null>(null);
+
   useEffect(() => {
     persistedRef.current = persisted;
   }, [persisted]);
@@ -78,14 +122,19 @@ export default function App() {
     particlesRef.current = particles;
   }, [particles]);
 
-  const [overlay, setOverlay] = useState<OverlayModal>('none');
-  const [returnToPauseOnSettingsClose, setReturnToPauseOnSettingsClose] = useState(false);
-  const [cancelToken, setCancelToken] = useState(0);
-  const [previousBestAtRunStart, setPreviousBestAtRunStart] = useState(0);
-  const [toastText, setToastText] = useState<string | null>(null);
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const lastFrameMsRef = useRef<number | null>(null);
+  useEffect(() => {
+    syncBoardPrefs(
+      services.boardShared,
+      persisted.settings.reducedMotion,
+      persisted.settings.strips,
+      gameState.status === 'playing' || gameState.status === 'tutorial',
+    );
+  }, [
+    services,
+    persisted.settings.reducedMotion,
+    persisted.settings.strips,
+    gameState.status,
+  ]);
 
   const showToast = useCallback((message: string) => {
     setToastText(message);
@@ -97,19 +146,91 @@ export default function App() {
     }, 2000);
   }, []);
 
-  const persistData = useCallback((next: PersistedData) => {
-    persistedRef.current = next;
-    setPersisted(next);
-    void services.storage.save(next).then((ok) => {
-      if (!ok) {
-        setStorageError(services.storage.getLastWriteError() ?? 'Unable to save local data.');
-      } else {
-        setStorageError(null);
-      }
-    });
-  }, [services]);
+  const persistData = useCallback(
+    (next: PersistedData) => {
+      persistedRef.current = next;
+      setPersisted(next);
+      void services.storage.save(next).then((ok) => {
+        if (!ok) {
+          setStorageError(services.storage.getLastWriteError() ?? 'Unable to save local data.');
+        } else {
+          setStorageError(null);
+        }
+      });
+    },
+    [services],
+  );
 
-  // Load persisted settings, records, OS reduced-motion preference, and audio pool once on startup.
+  const flushPendingSubmissions = useCallback(async (): Promise<PersistedData> => {
+    let data = persistedRef.current;
+    if (!services.leaderboard.isConfigured() || !data.profile.leaderboardOptIn) {
+      return data;
+    }
+
+    let changed = false;
+    for (const m of ['normal', 'expert', 'practice'] as const) {
+      const sub = data.pendingSubmissions[m];
+      if (!sub) continue;
+      const res = await services.leaderboard.submitScore(sub, data.firebaseSession);
+      if (res.session && res.session !== data.firebaseSession) {
+        data = { ...data, firebaseSession: res.session };
+        changed = true;
+      }
+      if (res.ok || res.skippedReason === 'invalid_score') {
+        data = services.storage.clearPendingSubmission(data, m);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      persistData(data);
+    }
+    return data;
+  }, [services, persistData]);
+
+  const loadLeaderboardForMode = useCallback(
+    async (mode: Mode) => {
+      const cached = persistedRef.current.leaderboardCache[mode];
+      if (cached) {
+        setLbEntries(cached.entries);
+        setLbCachedAge(formatCachedAge(cached.fetchedAtMs));
+      } else {
+        setLbEntries([]);
+        setLbCachedAge(null);
+      }
+
+      if (!services.leaderboard.isConfigured()) {
+        setLbLoading(false);
+        setLbError(null);
+        return;
+      }
+
+      setLbLoading(true);
+      setLbError(null);
+      await flushPendingSubmissions();
+
+      const res = await services.leaderboard.fetchStandings(mode, 50);
+      setLbLoading(false);
+      if (res.ok) {
+        setLbEntries(res.entries);
+        setLbCachedAge(null);
+        setLbError(null);
+        const updated = services.storage.updateLeaderboardCache(
+          persistedRef.current,
+          mode,
+          res.entries,
+        );
+        persistData(updated);
+      } else {
+        setLbError(res.error ?? 'Unable to reach global standings.');
+        if (cached) {
+          setLbCachedAge(formatCachedAge(cached.fetchedAtMs));
+        }
+      }
+    },
+    [services, flushPendingSubmissions, persistData],
+  );
+
   useEffect(() => {
     let active = true;
     const { sound, storage, haptics } = services;
@@ -132,6 +253,7 @@ export default function App() {
         if (loaded.error) {
           setStorageError(loaded.error);
         }
+        void flushPendingSubmissions();
       });
 
     return () => {
@@ -141,9 +263,8 @@ export default function App() {
       }
       sound.dispose();
     };
-  }, [services]);
+  }, [services, flushPendingSubmissions]);
 
-  // Keep audio & haptics services aligned with settings toggles.
   useEffect(() => {
     services.sound.setEnabled(persisted.settings.sound);
     services.haptics.setEnabled(persisted.settings.haptics);
@@ -153,10 +274,44 @@ export default function App() {
     setCancelToken((n) => n + 1);
   }, []);
 
+  const submitScoreForRun = useCallback(
+    async (submission: PendingLeaderboardSubmission, showResultMessage: boolean) => {
+      let data = services.storage.queuePendingSubmission(persistedRef.current, submission);
+      persistData(data);
+
+      if (!services.leaderboard.isConfigured()) {
+        if (showResultMessage) {
+          setResultsSyncText('Saved locally. Firebase project not configured for global sync.');
+        }
+        return;
+      }
+
+      const res = await services.leaderboard.submitScore(submission, data.firebaseSession);
+      if (res.session && res.session !== data.firebaseSession) {
+        data = { ...persistedRef.current, firebaseSession: res.session };
+      } else {
+        data = persistedRef.current;
+      }
+
+      if (res.ok) {
+        data = services.storage.clearPendingSubmission(data, submission.mode);
+        persistData(data);
+        if (showResultMessage) {
+          setResultsSyncText(`Posted to Global ${submission.mode} standings.`);
+        }
+      } else {
+        persistData(data);
+        if (showResultMessage) {
+          setResultsSyncText(res.error ?? 'Queued for global sync when online.');
+        }
+      }
+    },
+    [services, persistData],
+  );
+
   const handleEngineEvents = useCallback(
     (events: readonly EngineEvent[], nextState: RunState) => {
       const { storage, sound, haptics } = services;
-
       let currentPersisted = persistedRef.current;
       let shouldPersist = false;
 
@@ -164,6 +319,7 @@ export default function App() {
         switch (ev.type) {
           case 'runStarted': {
             setPreviousBestAtRunStart(currentPersisted.records.best[ev.mode]);
+            setResultsSyncText(null);
             currentPersisted = storage.recordRunStarted(currentPersisted, ev.isRetry);
             currentPersisted = storage.withCheckpoint(currentPersisted, {
               runId: ev.runId,
@@ -244,6 +400,36 @@ export default function App() {
               shouldPersist = true;
             }
             bumpCancelToken();
+
+            if (ev.score > 0) {
+              const showStatus = ev.reason === 'out_of_lives';
+              if (!currentPersisted.profile.leaderboardOptIn) {
+                if (showStatus) setResultsSyncText('Global leaderboard sharing is off in Settings.');
+              } else if (!currentPersisted.profile.handle) {
+                if (showStatus) {
+                  setResultsSyncText('Set a workshop handle in Global to post this score.');
+                }
+              } else {
+                const accuracy = Math.round(
+                  (100 * ev.clears) / Math.max(1, ev.clears + ev.misses),
+                );
+                const sub: PendingLeaderboardSubmission = {
+                  mode: ev.mode,
+                  handle: currentPersisted.profile.handle,
+                  score: ev.score,
+                  clears: ev.clears,
+                  misses: ev.misses,
+                  accuracy,
+                  elapsedSeconds: ev.elapsed,
+                  updatedAt: new Date().toISOString(),
+                };
+                if (shouldPersist) {
+                  persistData(currentPersisted);
+                  shouldPersist = false;
+                }
+                void submitScoreForRun(sub, showStatus);
+              }
+            }
             break;
           }
           case 'tutorialStepCompleted': {
@@ -259,22 +445,24 @@ export default function App() {
         persistData(currentPersisted);
       }
     },
-    [services, bumpCancelToken, persistData],
+    [services, bumpCancelToken, persistData, submitScoreForRun],
   );
 
   const dispatch = useCallback(
     (command: GameCommand) => {
       const result = stepGame(gameStateRef.current, command);
       gameStateRef.current = result.state;
+      syncBoardSharedFromState(services.boardShared, result.state);
       setGameState(result.state);
       if (result.events.length > 0) {
         handleEngineEvents(result.events, result.state);
       }
     },
-    [handleEngineEvents],
+    [services, handleEngineEvents],
   );
 
-  // Monotonic frame loop active strictly while status === 'playing'.
+  // Monotonic frame loop: Skia + Reanimated bar update every frame via SharedValues;
+  // React HUD re-renders only on discrete events or 0.1s text boundary changes (~10Hz max).
   useEffect(() => {
     if (gameState.status !== 'playing') {
       lastFrameMsRef.current = null;
@@ -286,16 +474,70 @@ export default function App() {
 
     const frame = () => {
       const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-      const prev = lastFrameMsRef.current ?? now;
+      const prevMs = lastFrameMsRef.current ?? now;
       lastFrameMsRef.current = now;
-      const dt = Math.max(0, (now - prev) / 1000);
+      const dt = Math.max(0, (now - prevMs) / 1000);
 
       if (gameStateRef.current.status === 'playing') {
-        dispatch({ type: 'tick', dt });
+        const shared = services.boardShared;
+        const uiLengths: RopeLengths = [shared.len0.value, shared.len1.value, shared.len2.value];
+        const prevState = gameStateRef.current;
+        const syncedState: RunState =
+          uiLengths[0] !== prevState.lengths[0] ||
+          uiLengths[1] !== prevState.lengths[1] ||
+          uiLengths[2] !== prevState.lengths[2]
+            ? {
+                ...prevState,
+                lengths: uiLengths,
+                gate: {
+                  ...prevState.gate,
+                  aligned: computeAligned(
+                    uiLengths,
+                    prevState.gate.target,
+                    prevState.gate.band,
+                  ),
+                },
+              }
+            : prevState;
+
+        const result = stepGame(syncedState, { type: 'tick', dt });
+        gameStateRef.current = result.state;
+
+        setBoardTimerFraction(
+          shared,
+          clamp(result.state.gate.timer / Math.max(0.001, result.state.gate.period), 0, 1),
+        );
+
+        const gateChanged = result.state.gate.number !== prevState.gate.number;
+        if (gateChanged) {
+          syncBoardGateOnly(shared, result.state);
+        }
+
+        if (result.events.length > 0) {
+          handleEngineEvents(result.events, result.state);
+        }
+
         if (particlesRef.current.length > 0) {
           const stepped = stepParticles(particlesRef.current, Math.min(0.05, dt));
           particlesRef.current = stepped;
           setParticles(stepped);
+        }
+
+        const prevTenths = Math.round(Math.max(0, prevState.gate.timer) * 10);
+        const nextTenths = Math.round(Math.max(0, result.state.gate.timer) * 10);
+        const prevElapsedSec = Math.floor(prevState.elapsed);
+        const nextElapsedSec = Math.floor(result.state.elapsed);
+        const flashChanged = (prevState.flash !== null) !== (result.state.flash !== null);
+
+        if (
+          result.events.length > 0 ||
+          result.state.status !== prevState.status ||
+          gateChanged ||
+          nextTenths !== prevTenths ||
+          nextElapsedSec !== prevElapsedSec ||
+          flashChanged
+        ) {
+          setGameState(result.state);
         }
       }
 
@@ -308,15 +550,21 @@ export default function App() {
     return () => {
       cancelAnimationFrame(rafId);
     };
-  }, [gameState.status, dispatch]);
+  }, [gameState.status, services, handleEngineEvents]);
 
-  // Pause & checkpoint on background/inactive so background time never punishes the player.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextAppState) => {
       if (nextAppState !== 'active') {
         const s = gameStateRef.current;
         if (s.status === 'playing' || s.status === 'tutorial') {
           bumpCancelToken();
+          const shared = services.boardShared;
+          const currentLengths: RopeLengths = [
+            shared.len0.value,
+            shared.len1.value,
+            shared.len2.value,
+          ];
+          gameStateRef.current = { ...s, lengths: currentLengths };
           if (s.status === 'playing') {
             const checkpointed = services.storage.withCheckpoint(persistedRef.current, {
               runId: s.runId,
@@ -335,7 +583,6 @@ export default function App() {
     return () => sub.remove();
   }, [services, bumpCancelToken, dispatch, persistData]);
 
-  // Android hardware back button handling.
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (overlay === 'resetConfirm') {
@@ -428,6 +675,17 @@ export default function App() {
     [services, persistData],
   );
 
+  const handleToggleLeaderboardOptIn = useCallback(
+    (value: boolean) => {
+      const next: PersistedData = {
+        ...persistedRef.current,
+        profile: { ...persistedRef.current.profile, leaderboardOptIn: value },
+      };
+      persistData(next);
+    },
+    [persistData],
+  );
+
   const handleSelectTheme = useCallback(
     (theme: ThemeId) => {
       services.haptics.trigger('button');
@@ -440,20 +698,112 @@ export default function App() {
     [services, persistData],
   );
 
-  const handleMoveBob = useCallback(
-    (lane: LaneIndex, targetLength: number) => {
-      dispatch({ type: 'moveBob', lane, targetLength });
+  const handleRopeTickAudio = useCallback(() => {
+    services.sound.play('ropeTick');
+  }, [services]);
+
+  const handleLaneAligned = useCallback(
+    (lane: LaneIndex, lengths: RopeLengths) => {
+      services.sound.play('align');
+      services.haptics.trigger('align');
+      const cur = gameStateRef.current;
+      if (cur.status === 'tutorial') {
+        dispatch({ type: 'moveBob', lane, targetLength: lengths[lane] });
+      } else {
+        gameStateRef.current = {
+          ...cur,
+          lengths,
+          gate: {
+            ...cur.gate,
+            aligned: computeAligned(lengths, cur.gate.target, cur.gate.band),
+          },
+        };
+      }
     },
-    [dispatch],
+    [services, dispatch],
   );
+
+  const handleCommitLengths = useCallback((lengths: RopeLengths) => {
+    const cur = gameStateRef.current;
+    if (cur.status !== 'playing' && cur.status !== 'tutorial') {
+      return;
+    }
+    gameStateRef.current = {
+      ...cur,
+      lengths,
+      gate: {
+        ...cur.gate,
+        aligned: computeAligned(lengths, cur.gate.target, cur.gate.band),
+      },
+    };
+  }, []);
 
   const handleMovePair = useCallback(
     (pairIndex: PairIndex, delta: number) => {
+      const cur = gameStateRef.current;
+      const shared = services.boardShared;
+      const latest: RopeLengths = [shared.len0.value, shared.len1.value, shared.len2.value];
+      if (
+        latest[0] !== cur.lengths[0] ||
+        latest[1] !== cur.lengths[1] ||
+        latest[2] !== cur.lengths[2]
+      ) {
+        gameStateRef.current = { ...cur, lengths: latest };
+      }
       const from = pairIndex as LaneIndex;
       const to = (pairIndex + 1) as LaneIndex;
       dispatch({ type: 'movePair', from, to, delta });
     },
-    [dispatch],
+    [services, dispatch],
+  );
+
+  const handleOpenLeaderboard = useCallback(
+    (initialMode?: Mode) => {
+      const targetMode = initialMode ?? persistedRef.current.settings.mode;
+      setLbMode(targetMode);
+      setOverlay('leaderboard');
+      void loadLeaderboardForMode(targetMode);
+    },
+    [loadLeaderboardForMode],
+  );
+
+  const handleSelectLeaderboardMode = useCallback(
+    (mode: Mode) => {
+      setLbMode(mode);
+      void loadLeaderboardForMode(mode);
+    },
+    [loadLeaderboardForMode],
+  );
+
+  const handleSaveHandle = useCallback(
+    async (nextHandle: string): Promise<{ ok: boolean; error: string | null }> => {
+      let data: PersistedData = {
+        ...persistedRef.current,
+        profile: { ...persistedRef.current.profile, handle: nextHandle },
+      };
+
+      for (const m of ['normal', 'expert', 'practice'] as const) {
+        const sub = data.pendingSubmissions[m];
+        if (sub) {
+          data = {
+            ...data,
+            pendingSubmissions: {
+              ...data.pendingSubmissions,
+              [m]: { ...sub, handle: nextHandle },
+            },
+          };
+        }
+      }
+      persistData(data);
+
+      if (services.leaderboard.isConfigured() && data.profile.leaderboardOptIn) {
+        await flushPendingSubmissions();
+        void loadLeaderboardForMode(lbMode);
+      }
+
+      return { ok: true, error: null };
+    },
+    [services, lbMode, persistData, flushPendingSubmissions, loadLeaderboardForMode],
   );
 
   const handleCopyLog = useCallback(() => {
@@ -480,6 +830,13 @@ export default function App() {
   const palette = useMemo(() => getPalette(persisted.settings.theme), [persisted.settings.theme]);
   const activeModeBest = persisted.records.best[gameState.mode];
   const isNewBest = gameState.status === 'over' && gameState.score > previousBestAtRunStart;
+  const pendingCount = useMemo(
+    () =>
+      (['normal', 'expert', 'practice'] as const).filter(
+        (m) => persisted.pendingSubmissions[m] !== null,
+      ).length,
+    [persisted.pendingSubmissions],
+  );
 
   return (
     <GestureHandlerRootView style={styles.flex1}>
@@ -500,6 +857,7 @@ export default function App() {
               onOpenTutorial={startTutorial}
               onOpenThemes={() => setOverlay('themes')}
               onOpenRecords={() => setOverlay('records')}
+              onOpenLeaderboard={() => handleOpenLeaderboard(persisted.settings.mode)}
               onOpenSettings={() => {
                 setReturnToPauseOnSettingsClose(false);
                 setOverlay('settings');
@@ -510,6 +868,7 @@ export default function App() {
               palette={palette}
               themeId={persisted.settings.theme}
               state={gameState}
+              shared={services.boardShared}
               bestScore={activeModeBest}
               stripsEnabled={persisted.settings.strips}
               stepButtonsEnabled={stepButtonsEnabled}
@@ -525,12 +884,13 @@ export default function App() {
                 bumpCancelToken();
                 dispatch({ type: 'pause' });
               }}
-              onMoveBob={handleMoveBob}
+              onRopeTickAudio={handleRopeTickAudio}
+              onLaneAligned={handleLaneAligned}
+              onCommitLengths={handleCommitLengths}
               onMovePair={handleMovePair}
             />
           )}
 
-          {/* Modals */}
           <PauseModal
             visible={gameState.status === 'paused' && overlay === 'none'}
             palette={palette}
@@ -570,7 +930,9 @@ export default function App() {
             misses={gameState.misses}
             elapsed={gameState.elapsed}
             reducedMotion={persisted.settings.reducedMotion}
+            globalSyncText={resultsSyncText}
             onRetry={() => startNewRun(gameState.mode, true)}
+            onOpenLeaderboard={() => handleOpenLeaderboard(gameState.mode)}
             onGoHome={() => dispatch({ type: 'goHome' })}
           />
 
@@ -590,9 +952,11 @@ export default function App() {
             palette={palette}
             settings={persisted.settings}
             stepButtonsEnabled={stepButtonsEnabled}
+            leaderboardOptIn={persisted.profile.leaderboardOptIn}
             storageError={storageError}
             onToggleSetting={handleToggleSetting}
             onToggleStepButtons={setStepButtonsEnabled}
+            onToggleLeaderboardOptIn={handleToggleLeaderboardOptIn}
             onClose={() => {
               setOverlay('none');
               if (returnToPauseOnSettingsClose) {
@@ -630,7 +994,25 @@ export default function App() {
             onCancel={() => setOverlay('records')}
           />
 
-          {/* Non-blocking status toast */}
+          <LeaderboardModal
+            visible={overlay === 'leaderboard'}
+            palette={palette}
+            selectedMode={lbMode}
+            handle={persisted.profile.handle}
+            currentUid={persisted.firebaseSession?.uid ?? null}
+            configured={services.leaderboard.isConfigured()}
+            loading={lbLoading}
+            error={lbError}
+            cachedAgeLabel={lbCachedAge}
+            entries={lbEntries}
+            pendingCount={pendingCount}
+            reducedMotion={persisted.settings.reducedMotion}
+            onSelectMode={handleSelectLeaderboardMode}
+            onSaveHandle={handleSaveHandle}
+            onRefresh={() => void loadLeaderboardForMode(lbMode)}
+            onClose={() => setOverlay('none')}
+          />
+
           {toastText ? (
             <View
               pointerEvents="none"

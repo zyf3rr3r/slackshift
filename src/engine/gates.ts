@@ -21,6 +21,7 @@ export function computeAligned(
   target: RopeLengths,
   band: number,
 ): AlignmentFlags {
+  'worklet';
   return [
     Math.abs(lengths[0] - target[0]) <= band,
     Math.abs(lengths[1] - target[1]) <= band,

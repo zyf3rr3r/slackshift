@@ -12,22 +12,27 @@ import {
 import type { BoardHitTarget, BoardViewport, LaneIndex, RopeLengths } from './types';
 
 export function bobY(length: number): number {
+  'worklet';
   return BOB_Y_OFFSET + length * BOB_Y_SCALE;
 }
 
 export function yToBobLength(logicalY: number): number {
+  'worklet';
   return (logicalY - BOB_Y_OFFSET) / BOB_Y_SCALE;
 }
 
 export function demoBobY(length: number): number {
+  'worklet';
   return DEMO_BOB_Y_OFFSET + length * DEMO_BOB_Y_SCALE;
 }
 
 export function yToDemoBobLength(logicalY: number): number {
+  'worklet';
   return (logicalY - DEMO_BOB_Y_OFFSET) / DEMO_BOB_Y_SCALE;
 }
 
 export function nearestLane(logicalX: number): LaneIndex {
+  'worklet';
   let best: LaneIndex = 0;
   for (let j = 1; j < 3; j++) {
     const lane = j as LaneIndex;
@@ -44,6 +49,7 @@ export function computeBoardViewport(
   logicalWidth: number = BOARD_WIDTH,
   logicalHeight: number = BOARD_HEIGHT,
 ): BoardViewport {
+  'worklet';
   const safeW = Number.isFinite(containerWidth) && containerWidth > 0 ? containerWidth : logicalWidth;
   const safeH = Number.isFinite(containerHeight) && containerHeight > 0 ? containerHeight : logicalHeight;
   const scale = Math.min(safeW / logicalWidth, safeH / logicalHeight);
@@ -70,6 +76,7 @@ export function screenToLogical(
   y: number,
   viewport: BoardViewport,
 ): { readonly x: number; readonly y: number } {
+  'worklet';
   if (!Number.isFinite(x) || !Number.isFinite(y) || viewport.scale <= 0) {
     return { x: viewport.logicalWidth / 2, y: viewport.logicalHeight / 2 };
   }
@@ -85,6 +92,7 @@ export function hitTestBoard(
   lengths: RopeLengths,
   stripsEnabled: boolean,
 ): BoardHitTarget {
+  'worklet';
   if (stripsEnabled && logicalY >= TRANSFER_STRIP_Y_MIN) {
     return {
       kind: 'pair',
