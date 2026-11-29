@@ -1,0 +1,77 @@
+appId: com.yourstudio.slackshift
+---
+- launchApp
+- assertVisible:
+    id: "home-screen"
+- assertVisible:
+    id: "home-demo"
+
+# Mode switching
+- tapOn:
+    id: "mode-expert-btn"
+- tapOn:
+    id: "mode-practice-btn"
+- tapOn:
+    id: "mode-normal-btn"
+
+# Themes modal: switch through all four finishes
+- tapOn:
+    id: "themes-btn"
+- tapOn:
+    id: "theme-titanium-btn"
+- tapOn:
+    id: "theme-porcelain-btn"
+- tapOn:
+    id: "theme-crystal-btn"
+- tapOn:
+    id: "theme-workshop-btn"
+- tapOn:
+    id: "themes-done-btn"
+
+# Settings modal toggles
+- tapOn:
+    id: "home-settings-btn"
+- tapOn:
+    id: "setting-highContrast"
+- tapOn:
+    id: "setting-highContrast"
+- tapOn:
+    id: "settings-done-btn"
+
+# Records modal & reset cancel
+- tapOn:
+    id: "records-btn"
+- tapOn:
+    id: "records-reset-btn"
+- tapOn:
+    id: "reset-cancel-btn"
+- tapOn:
+    id: "records-done-btn"
+
+# Start game, pause, resume, return home
+- tapOn:
+    id: "play-btn"
+- assertVisible:
+    id: "game-screen"
+- assertVisible:
+    id: "game-board"
+- tapOn:
+    id: "game-pause-btn"
+- tapOn:
+    id: "pause-resume-btn"
+- tapOn:
+    id: "game-pause-btn"
+- tapOn:
+    id: "pause-home-btn"
+- assertVisible:
+    id: "home-screen"
+
+# Open tutorial and return home
+- tapOn:
+    id: "learn-btn"
+- assertVisible:
+    id: "game-screen"
+- tapOn:
+    id: "game-home-btn"
+- assertVisible:
+    id: "home-screen"

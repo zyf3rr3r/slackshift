@@ -1,0 +1,66 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function validScoreEntry(expectedMode, uid) {
+      let data = request.resource.data;
+      return request.auth != null
+        && request.auth.uid == uid
+        && data.keys().hasOnly([
+          'handle',
+          'mode',
+          'score',
+          'clears',
+          'misses',
+          'accuracy',
+          'elapsedSeconds',
+          'updatedAt'
+        ])
+        && data.handle is string
+        && data.handle.matches('^[A-Za-z0-9 _.-]{3,16}$')
+        && data.mode == expectedMode
+        && data.score is int
+        && data.clears is int
+        && data.misses is int
+        && data.accuracy is int
+        && data.elapsedSeconds is number
+        && data.score >= 0
+        && data.clears >= 0
+        && data.misses >= 0
+        && data.accuracy >= 0
+        && data.accuracy <= 100
+        && data.elapsedSeconds >= 0
+        && data.score <= data.clears * 30
+        && data.updatedAt is string;
+    }
+
+    function allowWrite(expectedMode, uid) {
+      return validScoreEntry(expectedMode, uid)
+        && (
+          resource == null
+          || request.resource.data.score > resource.data.score
+          || (
+            request.resource.data.score == resource.data.score
+            && request.resource.data.handle != resource.data.handle
+          )
+        );
+    }
+
+    match /leaderboards_normal/{uid} {
+      allow read: if true;
+      allow create, update: if allowWrite('normal', uid);
+      allow delete: if false;
+    }
+
+    match /leaderboards_expert/{uid} {
+      allow read: if true;
+      allow create, update: if allowWrite('expert', uid);
+      allow delete: if false;
+    }
+
+    match /leaderboards_practice/{uid} {
+      allow read: if true;
+      allow create, update: if allowWrite('practice', uid);
+      allow delete: if false;
+    }
+  }
+}

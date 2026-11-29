@@ -1,0 +1,3 @@
+bbbbf21ce57d1f92c8709907ccdc0da9338fa6e372ff58dbe4633bea89fcdf7f  slackshift-2.html
+b9f47d37b640b25e355699e875f0326703e5f9b74b64f50c982b3c34e374de32  slackshift-2-preview.png
+b50313cdeae52e83d5799a3adeee15d3ba9a25af49b73afb39e3095cbcf4bf43  parity-fixtures.json

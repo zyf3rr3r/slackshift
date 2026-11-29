@@ -1,0 +1,20 @@
+# SLACKSHIFT — shared agent contract
+
+Read `docs/PRODUCT_AND_ENGINE_SPEC.md`, `docs/TEST_AND_RELEASE.md`, `docs/HANDOFF.md` and inspect `reference/slackshift-2.html` before changing code. The product owner approved the HTML Craft Update; it is the parity baseline, not an implementation suggestion. Verify its SHA-256 against `reference/SHA256SUMS.txt`. Do not modify reference assets or expected fixture outputs to make tests pass.
+
+## Non-negotiable rules
+- Build a real Android-first React Native + TypeScript game, with Expo and native Skia rendering. No WebView, embedded browser, HTML runtime, external CDN or mandatory network connection. Keep the offline baseline intact. Do not add ads, analytics uploads, accounts, subscriptions or monetization.
+- Phase 1 is a faithful native port; phase 2 is presentation/accessibility/performance polish; gameplay rebalancing or new rules are separately approved proposals only. Cosmetic animation never changes collision/alignment/scoring. No auto-align assist in parity mode.
+- Inspect existing repo, `git status`, active branch, package manifest, lockfile and previous handoff before doing work. Never overwrite user changes or discard files. Never run destructive git commands, force-push, reset --hard, clean -fd, or upgrade dependencies indiscriminately. Do not bypass permissions or disable tests. Do not commit tokens, secrets, signing credentials, personal device information or build caches.
+- Use a currently supported stable Expo SDK and its compatible RN, Skia, Reanimated, Gesture Handler and worklets versions. Verify official docs and actual installed package APIs; use `npx expo install` for SDK-aligned packages, one package manager and one lockfile. Record exact versions and reasons. Avoid speculative versions and unnecessary libraries.
+- Ownership: Codex owns `src/engine`, `src/runtime`, `src/services`, tests for those areas, app/build configuration and dependency changes. Antigravity owns `src/render`, `src/ui`, `src/theme`, `assets`, visual tests and design documentation. Shared interfaces, app shell and lockfile changes require coordination through a handoff; Codex integrates. Reviewer may propose fixes anywhere but must not edit another agent's files without explicit assignment.
+- One branch/worktree per active task, one writer per file. Agents work from a named commit, not from concurrent edits in one checkout. Owner controls merges and release signing. No auto-publish. Check uncommitted changes before any checkout or merge.
+- Keep `docs/HANDOFF.md` (or task-specific `docs/handoffs/<task>.md`) updated with task/branch/base SHA, changed files, contract changes, commands and observed outputs, screenshots, known issues, next action. Use real test results; distinguish not run, failed, and passed. Do not claim device testing from static screenshots or unit tests.
+- Keep pure engine deterministic and portable. Use a single canonical game state, inject RNG/clock for testing, isolate render effects and persistence, validate state boundaries. Keep UI frame work off the React reconciliation path where practical; do not create per-frame native objects or JS-to-UI traffic unnecessarily. Record performance evidence before claiming 60 FPS.
+- Accessible native controls, large touch targets, high contrast, reduced motion, labels, pause/resume, local settings and explicit save failures. No manipulation intended to conceal time or discourage stopping. No artificial timers outside gameplay, loss-of-progress threats, or push reminders.
+
+## Definition of done for a task
+1. Read the task-specific prompt and state a short plan; establish scope and allowed files.
+2. Implement fully, not just placeholders; run relevant unit tests, lint, typecheck, and build checks.
+3. Add regression coverage for changed behavior. Record exact commands and results, evidence screenshots when possible, and any blockers.
+4. Review diff, remove accidental files, commit only task files if authorized; write handoff for the next agent. Never report the full product as finished if release gates remain.
