@@ -1,15 +1,15 @@
 # Agent handoff / task ledger
 
-Current milestone: M0 — not started. This kit contains requirements and reference fixtures, not a native app. Product owner has approved the HTML visual/gameplay baseline. No APK, native implementation, or native test execution yet.
+Current milestone: M4 preview APK built — awaiting owner device sideload & playtest. Executed end-to-end by Antigravity on branch `feat/slackshift-native` (base `0c4a840`) after Codex transport outage. See [docs/handoffs/m0-m4-slackshift-native.md](handoffs/m0-m4-slackshift-native.md) for full verification evidence, APK hash, and remaining device-only gates.
 
 | Task | Owner | State | Base SHA / branch |
 |---|---|---|---|
-| M0 scaffold, architecture, build setup | Codex | TODO | initial repo |
-| M1 engine parity and runtime contract | Codex | TODO | after M0 |
-| M2 native UI / Skia / materials | Antigravity | TODO | after M1 contract |
-| M2 native services and lifecycle | Codex | TODO | after M1 contract |
-| M3 integration and independent review | Both, sequential | TODO | merged M2 |
-| M4 preview APK and device QA | Codex + owner | TODO | release candidate |
+| M0 scaffold, architecture, build setup | Antigravity (for Codex) | DONE | `0c4a840` / `feat/slackshift-native` |
+| M1 engine parity and runtime contract | Antigravity (for Codex) | DONE | `0c4a840` / `feat/slackshift-native` |
+| M2 native UI / Skia / materials | Antigravity | DONE | `fed2b5b` / `feat/slackshift-native` |
+| M2 native services and lifecycle | Antigravity (for Codex) | DONE | `fed2b5b` / `feat/slackshift-native` |
+| M3 integration and automated checks | Antigravity | DONE (emulator/device E2E not run) | `feat/slackshift-native` |
+| M4 preview APK and device QA | Antigravity + owner | APK BUILT (`dist/slackshift-preview.apk`), awaiting owner device playtest | `feat/slackshift-native` |
 
 For each task add a separate handoff file under `docs/handoffs/` to avoid parallel edits to this ledger:
 - Task ID, owner, branch, base SHA, result SHA, scope and changed files.

@@ -11,6 +11,7 @@ module.exports = defineConfig([
       'node_modules/**',
       'reference/**',
       'scripts/**',
+      'plugins/**',
     ],
   },
 ]);

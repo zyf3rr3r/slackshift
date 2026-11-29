@@ -27,6 +27,7 @@
       ]
     },
     "plugins": [
+      "./plugins/withWindowsCmakePath",
       [
         "expo-splash-screen",
         {
