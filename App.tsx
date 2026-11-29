@@ -109,6 +109,7 @@ export default function App() {
   const [resultsSyncText, setResultsSyncText] = useState<string | null>(null);
 
   const lastFrameMsRef = useRef<number | null>(null);
+  const lastLbFetchMsRef = useRef<Record<Mode, number>>({ normal: 0, expert: 0, practice: 0 });
 
   useEffect(() => {
     persistedRef.current = persisted;
@@ -205,6 +206,14 @@ export default function App() {
         return;
       }
 
+      const now = Date.now();
+      if (cached && now - lastLbFetchMsRef.current[mode] < 5_000) {
+        setLbLoading(false);
+        setLbError(null);
+        return;
+      }
+      lastLbFetchMsRef.current[mode] = now;
+
       setLbLoading(true);
       setLbError(null);
       await flushPendingSubmissions();
@@ -222,6 +231,7 @@ export default function App() {
         );
         persistData(updated);
       } else {
+        lastLbFetchMsRef.current[mode] = 0;
         setLbError(res.error ?? 'Unable to reach global standings.');
         if (cached) {
           setLbCachedAge(formatCachedAge(cached.fetchedAtMs));

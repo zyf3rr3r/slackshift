@@ -1,9 +1,11 @@
 import {
+  SECURE_SESSION_KEY,
   STORAGE_KEY,
   SlackshiftStorage,
   createDefaultPersistedData,
   formatPlaytestLog,
   type KeyValueStore,
+  type SecureStoreAdapter,
 } from '../src/services/storage';
 
 class MemoryStore implements KeyValueStore {
@@ -22,11 +24,28 @@ class MemoryStore implements KeyValueStore {
   }
 }
 
-describe('SlackshiftStorage resilience and accounting', () => {
+class MemorySecureStore implements SecureStoreAdapter {
+  map = new Map<string, string>();
+
+  async getItem(key: string): Promise<string | null> {
+    return this.map.get(key) ?? null;
+  }
+
+  async setItem(key: string, value: string): Promise<void> {
+    this.map.set(key, value);
+  }
+
+  async deleteItem(key: string): Promise<void> {
+    this.map.delete(key);
+  }
+}
+
+describe('SlackshiftStorage resilience, secure session isolation, and accounting', () => {
   test('recovers safely from corrupted JSON and invalid field values', async () => {
     const store = new MemoryStore();
+    const secure = new MemorySecureStore();
     store.map.set(STORAGE_KEY, '{not-valid-json');
-    const repo = new SlackshiftStorage(store);
+    const repo = new SlackshiftStorage(store, secure);
 
     const res = await repo.load(true);
     expect(res.recoveredFromCorruption).toBe(true);
@@ -55,9 +74,50 @@ describe('SlackshiftStorage resilience and accounting', () => {
     expect(res2.data.records.best.expert).toBe(0);
   });
 
+  test('isolates firebaseSession in SecureStore and migrates/scrubs legacy plaintext sessions', async () => {
+    const store = new MemoryStore();
+    const secure = new MemorySecureStore();
+    const repo = new SlackshiftStorage(store, secure);
+
+    const session = {
+      uid: 'anon-1',
+      idToken: 'secret-id-token',
+      refreshToken: 'secret-refresh-token',
+      expiresAtMs: 9_999_999,
+    };
+
+    const data = {
+      ...createDefaultPersistedData(false),
+      firebaseSession: session,
+    };
+    expect(await repo.save(data)).toBe(true);
+
+    const rawPublic = store.map.get(STORAGE_KEY) ?? '';
+    expect(rawPublic).not.toContain('secret-id-token');
+    expect(rawPublic).not.toContain('secret-refresh-token');
+    expect(secure.map.get(SECURE_SESSION_KEY)).toContain('secret-refresh-token');
+
+    // Legacy plaintext AsyncStorage payload gets migrated into SecureStore & scrubbed on load
+    const legacyStore = new MemoryStore();
+    const legacySecure = new MemorySecureStore();
+    legacyStore.map.set(
+      STORAGE_KEY,
+      JSON.stringify({
+        ...createDefaultPersistedData(false),
+        firebaseSession: session,
+      }),
+    );
+    const legacyRepo = new SlackshiftStorage(legacyStore, legacySecure);
+    const loaded = await legacyRepo.load(false);
+    expect(loaded.data.firebaseSession).toEqual(session);
+    expect(legacySecure.map.get(SECURE_SESSION_KEY)).toContain('secret-refresh-token');
+    expect(legacyStore.map.get(STORAGE_KEY)).not.toContain('secret-refresh-token');
+  });
+
   test('commits each run exactly once, isolates mode bests, and preserves preferences on reset', async () => {
     const store = new MemoryStore();
-    const repo = new SlackshiftStorage(store);
+    const secure = new MemorySecureStore();
+    const repo = new SlackshiftStorage(store, secure);
 
     let data = createDefaultPersistedData(false);
     data = {
@@ -120,7 +180,8 @@ describe('SlackshiftStorage resilience and accounting', () => {
 
   test('crash checkpoint is folded once on reload and cleared', async () => {
     const store = new MemoryStore();
-    const repo = new SlackshiftStorage(store);
+    const secure = new MemorySecureStore();
+    const repo = new SlackshiftStorage(store, secure);
     let data = repo.recordRunStarted(createDefaultPersistedData(false), false);
     data = repo.withCheckpoint(data, {
       runId: 5,
@@ -133,7 +194,7 @@ describe('SlackshiftStorage resilience and accounting', () => {
     await repo.save(data);
 
     // Simulate fresh cold start
-    const reloaded = new SlackshiftStorage(store);
+    const reloaded = new SlackshiftStorage(store, secure);
     const firstLoad = await reloaded.load(false);
     expect(firstLoad.recoveredCheckpoint).toBe(true);
     expect(firstLoad.data.records.best.normal).toBe(310);
@@ -141,22 +202,24 @@ describe('SlackshiftStorage resilience and accounting', () => {
     expect(firstLoad.data.pendingCheckpoint).toBeNull();
 
     // Second cold start must NOT double-count the checkpoint
-    const secondLoad = await new SlackshiftStorage(store).load(false);
+    const secondLoad = await new SlackshiftStorage(store, secure).load(false);
     expect(secondLoad.recoveredCheckpoint).toBe(false);
     expect(secondLoad.data.records.clears).toBe(14);
   });
 
-  test('surfaces explicit write failure without throwing unhandled rejections', async () => {
+  test('surfaces sanitized write failure without leaking internal error details', async () => {
     const store = new MemoryStore();
+    const secure = new MemorySecureStore();
     store.failWrites = true;
-    const repo = new SlackshiftStorage(store);
+    const repo = new SlackshiftStorage(store, secure);
     const ok = await repo.save(createDefaultPersistedData(false));
     expect(ok).toBe(false);
-    expect(repo.getLastWriteError()).toContain('Disk full');
+    expect(repo.getLastWriteError()).toBe('Unable to save local data on this device.');
   });
 
   test('migrates v1 records losslessly to v2 and preserves handle on record reset', async () => {
     const store = new MemoryStore();
+    const secure = new MemorySecureStore();
     store.map.set(
       STORAGE_KEY,
       JSON.stringify({
@@ -183,7 +246,7 @@ describe('SlackshiftStorage resilience and accounting', () => {
       }),
     );
 
-    const repo = new SlackshiftStorage(store);
+    const repo = new SlackshiftStorage(store, secure);
     const loaded = await repo.load(false);
     expect(loaded.recoveredFromCorruption).toBe(false);
     expect(loaded.data.schemaVersion).toBe(2);
@@ -208,7 +271,7 @@ describe('SlackshiftStorage resilience and accounting', () => {
     data = repo.queuePendingSubmission(data, {
       mode: 'expert',
       handle: 'Zel',
-      score: 300, // lower than queued 450, must keep 450
+      score: 300,
       clears: 15,
       misses: 3,
       accuracy: 83,

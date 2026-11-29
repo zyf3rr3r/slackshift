@@ -28,8 +28,11 @@ Thumbs.db
 *.key
 *.mobileprovision
 *.keystore
-.env*.local
 .env
+.env.*
+!.env.example
+*service-account*.json
+firebase-adminsdk*.json
 
 # Coverage & Test artifacts
 coverage/

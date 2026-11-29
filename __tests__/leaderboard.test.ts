@@ -1,12 +1,14 @@
 import {
   FirebaseLeaderboardService,
   isLeaderboardConfigured,
+  isValidScoreSubmission,
+  maxPossibleScoreForClears,
   validateHandle,
   type FetchLike,
   type FirebaseSession,
 } from '../src/services/leaderboard';
 
-describe('Leaderboard handle validation & configuration', () => {
+describe('Leaderboard handle validation, score bounds, & configuration', () => {
   test('validateHandle normalizes spaces and enforces 3-16 safe characters', () => {
     expect(validateHandle('  Zel  99 ')).toEqual({ ok: true, handle: 'Zel 99', error: null });
     expect(validateHandle('Craft_01.a-b')).toEqual({
@@ -24,13 +26,59 @@ describe('Leaderboard handle validation & configuration', () => {
     expect(isLeaderboardConfigured({ projectId: 'slackshift', apiKey: '' })).toBe(false);
     expect(isLeaderboardConfigured({ projectId: 'slackshift', apiKey: 'AIza123' })).toBe(true);
   });
+
+  test('isValidScoreSubmission enforces engine physics and combo score ceilings', () => {
+    expect(maxPossibleScoreForClears(1)).toBe(20);
+    expect(maxPossibleScoreForClears(10)).toBe(245);
+    expect(maxPossibleScoreForClears(11)).toBe(275);
+
+    expect(
+      isValidScoreSubmission({
+        mode: 'normal',
+        score: 20,
+        clears: 1,
+        misses: 3,
+        accuracy: 25,
+        elapsedSeconds: 8,
+      }),
+    ).toBe(true);
+
+    // Too fast for physical gate periods
+    expect(
+      isValidScoreSubmission({
+        mode: 'normal',
+        score: 20,
+        clears: 1,
+        misses: 0,
+        accuracy: 100,
+        elapsedSeconds: 0.5,
+      }),
+    ).toBe(false);
+
+    // Excess misses in normal mode
+    expect(
+      isValidScoreSubmission({
+        mode: 'normal',
+        score: 100,
+        clears: 5,
+        misses: 4,
+        accuracy: 56,
+        elapsedSeconds: 20,
+      }),
+    ).toBe(false);
+  });
 });
 
 describe('FirebaseLeaderboardService REST client', () => {
   const cfg = { projectId: 'slackshift', apiKey: 'AIzaTestKey' };
 
-  test('authenticates anonymously, submits score via PATCH, and parses runQuery standings', async () => {
-    const calls: { url: string; method: string; body?: string; auth?: string }[] = [];
+  test('authenticates anonymously, commits with REQUEST_TIME + header API key, and parses timestampValue', async () => {
+    const calls: {
+      url: string;
+      method: string;
+      body?: string;
+      headers: Record<string, string>;
+    }[] = [];
 
     const mockFetch: FetchLike = async (url, init) => {
       const method = init?.method ?? 'GET';
@@ -39,7 +87,7 @@ describe('FirebaseLeaderboardService REST client', () => {
         url,
         method,
         body: typeof init?.body === 'string' ? init.body : undefined,
-        auth: headers.Authorization,
+        headers,
       });
 
       if (url.includes('identitytoolkit.googleapis.com')) {
@@ -54,8 +102,8 @@ describe('FirebaseLeaderboardService REST client', () => {
         );
       }
 
-      if (url.includes('documents/leaderboards_normal/anon-uid-1')) {
-        return new Response(JSON.stringify({ name: 'ok' }), { status: 200 });
+      if (url.includes(':commit')) {
+        return new Response(JSON.stringify({ writeResults: [{}] }), { status: 200 });
       }
 
       if (url.includes(':runQuery')) {
@@ -72,12 +120,12 @@ describe('FirebaseLeaderboardService REST client', () => {
                   misses: { integerValue: '3' },
                   accuracy: { integerValue: '96' },
                   elapsedSeconds: { doubleValue: 210 },
-                  updatedAt: { stringValue: '2026-11-30T00:00:00.000Z' },
+                  updatedAt: { timestampValue: '2026-11-30T00:00:00.000Z' },
                 },
               },
             },
             {
-              // Malformed cheating score > clears * 30 should be skipped safely
+              // Malformed cheating score should be skipped safely
               document: {
                 name: 'projects/slackshift/databases/(default)/documents/leaderboards_normal/cheater',
                 fields: {
@@ -88,7 +136,7 @@ describe('FirebaseLeaderboardService REST client', () => {
                   misses: { integerValue: '0' },
                   accuracy: { integerValue: '100' },
                   elapsedSeconds: { doubleValue: 10 },
-                  updatedAt: { stringValue: '2026-11-30T00:00:00.000Z' },
+                  updatedAt: { timestampValue: '2026-11-30T00:00:00.000Z' },
                 },
               },
             },
@@ -100,7 +148,7 @@ describe('FirebaseLeaderboardService REST client', () => {
       return new Response('{}', { status: 404 });
     };
 
-    const svc = new FirebaseLeaderboardService(cfg, mockFetch);
+    const svc = new FirebaseLeaderboardService(cfg, mockFetch, async () => 'app-check-tok');
     const submitRes = await svc.submitScore(
       {
         mode: 'normal',
@@ -118,42 +166,126 @@ describe('FirebaseLeaderboardService REST client', () => {
 
     expect(submitRes.ok).toBe(true);
     expect(submitRes.session?.uid).toBe('anon-uid-1');
-    expect(calls.some((c) => c.method === 'PATCH' && c.auth === 'Bearer id-token-1')).toBe(true);
+
+    // Verify no ?key= query string leaks and headers are set properly
+    expect(calls.every((c) => !c.url.includes('?key='))).toBe(true);
+    expect(calls.every((c) => c.headers['X-Goog-Api-Key'] === 'AIzaTestKey')).toBe(true);
+    expect(calls.every((c) => c.headers['X-Firebase-AppCheck'] === 'app-check-tok')).toBe(true);
+
+    const commitCall = calls.find((c) => c.url.includes(':commit'));
+    expect(commitCall?.method).toBe('POST');
+    expect(commitCall?.headers.Authorization).toBe('Bearer id-token-1');
+    expect(commitCall?.body).toContain('"setToServerValue":"REQUEST_TIME"');
+    expect(commitCall?.body).toContain('leaderboards_normal/anon-uid-1');
 
     const fetchRes = await svc.fetchStandings('normal');
     expect(fetchRes.ok).toBe(true);
     expect(fetchRes.entries).toHaveLength(1);
     expect(fetchRes.entries[0]?.handle).toBe('Zel');
     expect(fetchRes.entries[0]?.score).toBe(1799);
+    expect(fetchRes.entries[0]?.updatedAt).toBe('2026-11-30T00:00:00.000Z');
   });
 
-  test('refreshes expired Firebase session token via securetoken endpoint', async () => {
-    const expiredSession: FirebaseSession = {
-      uid: 'anon-uid-2',
-      idToken: 'old-token',
-      refreshToken: 'refresh-2',
-      expiresAtMs: 500,
+  test('on 401 refreshes token preserving uid first, and rebuilds doc path if falling back to new signup', async () => {
+    const validSession: FirebaseSession = {
+      uid: 'old-uid',
+      idToken: 'revoked-token',
+      refreshToken: 'refresh-ok',
+      expiresAtMs: Date.now() + 600_000,
     };
 
-    const mockFetch: FetchLike = async (url) => {
+    // Case A: refresh succeeds -> reuses old-uid
+    let patchUids: string[] = [];
+    const svcRefresh = new FirebaseLeaderboardService(cfg, async (url, init) => {
       if (url.includes('securetoken.googleapis.com')) {
         return new Response(
           JSON.stringify({
-            user_id: 'anon-uid-2',
-            id_token: 'fresh-token',
-            refresh_token: 'refresh-2b',
+            user_id: 'old-uid',
+            id_token: 'refreshed-token',
+            refresh_token: 'refresh-2',
             expires_in: '3600',
           }),
           { status: 200 },
         );
       }
-      return new Response('{}', { status: 200 });
-    };
+      if (url.includes(':commit')) {
+        const parsed = JSON.parse(String(init?.body)) as {
+          writes: { update: { name: string } }[];
+        };
+        patchUids.push(parsed.writes[0]?.update.name.split('/').pop() ?? '');
+        const auth = (init?.headers as Record<string, string>).Authorization;
+        if (auth === 'Bearer revoked-token') {
+          return new Response('{}', { status: 401 });
+        }
+        return new Response('{}', { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
 
-    const svc = new FirebaseLeaderboardService(cfg, mockFetch);
-    const nextSession = await svc.ensureSession(expiredSession, 100_000);
-    expect(nextSession?.idToken).toBe('fresh-token');
-    expect(nextSession?.refreshToken).toBe('refresh-2b');
+    const resA = await svcRefresh.submitScore(
+      {
+        mode: 'normal',
+        handle: 'Zel',
+        score: 200,
+        clears: 10,
+        misses: 2,
+        accuracy: 83,
+        elapsedSeconds: 30,
+        updatedAt: '2026-11-30T00:00:00.000Z',
+      },
+      validSession,
+    );
+    expect(resA.ok).toBe(true);
+    expect(resA.session?.uid).toBe('old-uid');
+    expect(patchUids).toEqual(['old-uid', 'old-uid']);
+
+    // Case B: refresh fails -> signs up new-uid and rebuilds commit path with new-uid
+    patchUids = [];
+    const svcFallback = new FirebaseLeaderboardService(cfg, async (url, init) => {
+      if (url.includes('securetoken.googleapis.com')) {
+        return new Response('{}', { status: 400 });
+      }
+      if (url.includes('identitytoolkit.googleapis.com')) {
+        return new Response(
+          JSON.stringify({
+            localId: 'new-uid',
+            idToken: 'new-token',
+            refreshToken: 'new-refresh',
+            expiresIn: '3600',
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes(':commit')) {
+        const parsed = JSON.parse(String(init?.body)) as {
+          writes: { update: { name: string } }[];
+        };
+        patchUids.push(parsed.writes[0]?.update.name.split('/').pop() ?? '');
+        const auth = (init?.headers as Record<string, string>).Authorization;
+        if (auth === 'Bearer revoked-token') {
+          return new Response('{}', { status: 401 });
+        }
+        return new Response('{}', { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const resB = await svcFallback.submitScore(
+      {
+        mode: 'normal',
+        handle: 'Zel',
+        score: 200,
+        clears: 10,
+        misses: 2,
+        accuracy: 83,
+        elapsedSeconds: 30,
+        updatedAt: '2026-11-30T00:00:00.000Z',
+      },
+      validSession,
+    );
+    expect(resB.ok).toBe(true);
+    expect(resB.session?.uid).toBe('new-uid');
+    expect(patchUids).toEqual(['old-uid', 'new-uid']);
   });
 
   test('rejects impossible score client-side and handles offline fetch failure gracefully', async () => {
@@ -167,7 +299,7 @@ describe('FirebaseLeaderboardService REST client', () => {
         mode: 'normal',
         handle: 'Zel',
         score: 500,
-        clears: 1, // max possible = 30
+        clears: 1,
         misses: 0,
         accuracy: 100,
         elapsedSeconds: 5,

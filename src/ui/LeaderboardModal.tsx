@@ -204,8 +204,8 @@ const LeaderboardCard: React.FC<LeaderboardCardProps> = ({
             Global sync is not connected in this build.
           </Text>
           <Text style={[TYPE.caption, { color: palette.muted }]}>
-            Add your Firebase project ID and API key in .env, publish firestore.rules, and rebuild
-            to share scores worldwide.
+            Global standings are unavailable in this build. Local records remain saved on this
+            device.
           </Text>
         </View>
       ) : loading && entries.length === 0 ? (
@@ -217,7 +217,7 @@ const LeaderboardCard: React.FC<LeaderboardCardProps> = ({
         >
           <Text style={[TYPE.body, { color: palette.ink }]}>Loading global standings...</Text>
           <Text style={[TYPE.caption, { color: palette.muted }]}>
-            Fetching {selectedMode} records from Firestore.
+            Fetching {selectedMode} standings.
           </Text>
         </View>
       ) : error && entries.length === 0 ? (

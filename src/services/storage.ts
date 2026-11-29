@@ -8,6 +8,7 @@ import type {
 } from './leaderboard';
 
 export const STORAGE_KEY = 'slackshift.native.v1';
+export const SECURE_SESSION_KEY = 'slackshift.firebase.session.v1';
 export const STORAGE_SCHEMA_VERSION = 2;
 
 export interface UserSettings {
@@ -69,11 +70,57 @@ export interface KeyValueStore {
   setItem(key: string, value: string): Promise<void>;
 }
 
+export interface SecureStoreAdapter {
+  getItem(key: string): Promise<string | null>;
+  setItem(key: string, value: string): Promise<void>;
+  deleteItem(key: string): Promise<void>;
+}
+
 export interface StorageLoadResult {
   readonly data: PersistedData;
   readonly recoveredFromCorruption: boolean;
   readonly recoveredCheckpoint: boolean;
   readonly error: string | null;
+}
+
+export function createExpoSecureSessionStore(): SecureStoreAdapter {
+  const getModule = async () => {
+    try {
+      return await import('expo-secure-store');
+    } catch {
+      return null;
+    }
+  };
+
+  return {
+    async getItem(key: string): Promise<string | null> {
+      const mod = await getModule();
+      if (!mod || !(await mod.isAvailableAsync())) {
+        return null;
+      }
+      try {
+        return await mod.getItemAsync(key);
+      } catch {
+        return null;
+      }
+    },
+    async setItem(key: string, value: string): Promise<void> {
+      const mod = await getModule();
+      if (!mod || !(await mod.isAvailableAsync())) {
+        return;
+      }
+      await mod.setItemAsync(key, value, {
+        keychainAccessible: mod.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
+    },
+    async deleteItem(key: string): Promise<void> {
+      const mod = await getModule();
+      if (!mod || !(await mod.isAvailableAsync())) {
+        return;
+      }
+      await mod.deleteItemAsync(key);
+    },
+  };
 }
 
 export function createDefaultSettings(osReducedMotion: boolean = false): UserSettings {
@@ -431,29 +478,51 @@ export function formatPlaytestLog(records: LocalRecords): string {
 }
 
 /**
- * Serialized local storage repository with v1->v2 migration, crash-resilient
- * checkpoint recovery, offline leaderboard queue, and exactly-once commits.
+ * Serialized local storage repository with v1->v2 migration, Keystore/SecureStore
+ * isolation for Firebase auth sessions, crash-resilient checkpoint recovery,
+ * offline leaderboard queue, and sanitized error reporting.
  */
 export class SlackshiftStorage {
   private readonly store: KeyValueStore;
+  private readonly secureStore: SecureStoreAdapter;
   private writeChain: Promise<void> = Promise.resolve();
   private committedRunIds = new Set<number>();
   private lastWriteError: string | null = null;
 
-  constructor(store: KeyValueStore = AsyncStorage) {
+  constructor(
+    store: KeyValueStore = AsyncStorage,
+    secureStore: SecureStoreAdapter = createExpoSecureSessionStore(),
+  ) {
     this.store = store;
+    this.secureStore = secureStore;
   }
 
   getLastWriteError(): string | null {
     return this.lastWriteError;
   }
 
+  private async readSecureSession(): Promise<FirebaseSession | null> {
+    try {
+      const raw = await this.secureStore.getItem(SECURE_SESSION_KEY);
+      if (!raw) {
+        return null;
+      }
+      return validateFirebaseSession(JSON.parse(raw));
+    } catch {
+      return null;
+    }
+  }
+
   async load(osReducedMotion: boolean = false): Promise<StorageLoadResult> {
     try {
+      const secureSession = await this.readSecureSession();
       const raw = await this.store.getItem(STORAGE_KEY);
       if (raw === null) {
         return {
-          data: createDefaultPersistedData(osReducedMotion),
+          data: {
+            ...createDefaultPersistedData(osReducedMotion),
+            firebaseSession: secureSession,
+          },
           recoveredFromCorruption: false,
           recoveredCheckpoint: false,
           error: null,
@@ -465,7 +534,10 @@ export class SlackshiftStorage {
         parsed = JSON.parse(raw);
       } catch {
         return {
-          data: createDefaultPersistedData(osReducedMotion),
+          data: {
+            ...createDefaultPersistedData(osReducedMotion),
+            firebaseSession: secureSession,
+          },
           recoveredFromCorruption: true,
           recoveredCheckpoint: false,
           error: 'Saved data was unreadable and has been reset to defaults.',
@@ -473,7 +545,11 @@ export class SlackshiftStorage {
       }
 
       const validated = validatePersistedData(parsed, osReducedMotion);
-      let data = validated.data;
+      const legacySession = validated.data.firebaseSession;
+      let data: PersistedData = {
+        ...validated.data,
+        firebaseSession: secureSession ?? legacySession,
+      };
       let recoveredCheckpoint = false;
 
       if (data.pendingCheckpoint) {
@@ -484,6 +560,10 @@ export class SlackshiftStorage {
           pendingCheckpoint: null,
         };
         recoveredCheckpoint = true;
+      }
+
+      // Scrub any legacy plaintext session tokens from AsyncStorage into SecureStore
+      if (recoveredCheckpoint || legacySession !== null) {
         await this.save(data);
       }
 
@@ -493,33 +573,38 @@ export class SlackshiftStorage {
         recoveredCheckpoint,
         error: null,
       };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to read local storage.';
+    } catch {
       return {
         data: createDefaultPersistedData(osReducedMotion),
         recoveredFromCorruption: false,
         recoveredCheckpoint: false,
-        error: message,
+        error: 'Unable to read local storage. Using default settings.',
       };
     }
   }
 
   save(data: PersistedData): Promise<boolean> {
     let ok = true;
-    const payload = JSON.stringify({
+    const publicPayload = JSON.stringify({
       ...data,
+      firebaseSession: null,
       schemaVersion: STORAGE_SCHEMA_VERSION,
     });
+    const session = data.firebaseSession;
 
     this.writeChain = this.writeChain
       .then(async () => {
-        await this.store.setItem(STORAGE_KEY, payload);
+        await this.store.setItem(STORAGE_KEY, publicPayload);
+        if (session) {
+          await this.secureStore.setItem(SECURE_SESSION_KEY, JSON.stringify(session));
+        } else {
+          await this.secureStore.deleteItem(SECURE_SESSION_KEY);
+        }
         this.lastWriteError = null;
       })
-      .catch((err) => {
+      .catch(() => {
         ok = false;
-        this.lastWriteError =
-          err instanceof Error ? err.message : 'Unable to save local data.';
+        this.lastWriteError = 'Unable to save local data on this device.';
       });
 
     return this.writeChain.then(() => ok);

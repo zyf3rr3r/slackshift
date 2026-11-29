@@ -57,9 +57,12 @@ export interface LeaderboardSubmitResult {
 }
 
 export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+export type AppCheckTokenProvider = () => Promise<string | null>;
 
 const HANDLE_REGEX = /^[A-Za-z0-9 _.-]{3,16}$/;
 const REQUEST_TIMEOUT_MS = 8000;
+const MAX_CLEARS = 2000;
+const MAX_ELAPSED_SECONDS = 14400;
 
 export function getFirebaseConfig(): FirebaseConfig {
   return {
@@ -102,10 +105,69 @@ export function collectionNameForMode(mode: Mode): string {
   return `leaderboards_${mode}`;
 }
 
+export function maxPossibleScoreForClears(clears: number): number {
+  const safe = Math.floor(clears);
+  if (safe <= 0) return 0;
+  if (safe < 10) {
+    return safe * 20 + Math.floor((safe * (safe - 1)) / 2);
+  }
+  return safe * 30 - 55;
+}
+
+export function isValidScoreSubmission(sub: {
+  readonly mode: Mode;
+  readonly score: number;
+  readonly clears: number;
+  readonly misses: number;
+  readonly accuracy: number;
+  readonly elapsedSeconds: number;
+}): boolean {
+  const score = Math.floor(sub.score);
+  const clears = Math.floor(sub.clears);
+  const misses = Math.floor(sub.misses);
+  const accuracy = Math.floor(sub.accuracy);
+  const elapsed = sub.elapsedSeconds;
+
+  if (
+    !Number.isFinite(score) ||
+    !Number.isFinite(clears) ||
+    !Number.isFinite(misses) ||
+    !Number.isFinite(accuracy) ||
+    !Number.isFinite(elapsed)
+  ) {
+    return false;
+  }
+
+  if (clears < 1 || clears > MAX_CLEARS || score < 10 || score > maxPossibleScoreForClears(clears)) {
+    return false;
+  }
+
+  if (misses < 0 || (sub.mode === 'practice' ? misses > MAX_CLEARS : misses > 3)) {
+    return false;
+  }
+
+  if (accuracy < 0 || accuracy > 100) {
+    return false;
+  }
+
+  const attempts = clears + misses;
+  if (attempts <= 0 || elapsed < attempts * 1.7 || elapsed > MAX_ELAPSED_SECONDS) {
+    return false;
+  }
+
+  const expectedAccuracy = (100 * clears) / attempts;
+  if (Math.abs(accuracy - expectedAccuracy) > 1.0) {
+    return false;
+  }
+
+  return true;
+}
+
 interface FirestoreValue {
   stringValue?: string;
   integerValue?: string;
   doubleValue?: number;
+  timestampValue?: string;
 }
 
 interface FirestoreDocument {
@@ -116,6 +178,17 @@ interface FirestoreDocument {
 function readStringField(fields: Record<string, FirestoreValue>, key: string): string | null {
   const val = fields[key]?.stringValue;
   return typeof val === 'string' ? val : null;
+}
+
+function readTimestampOrStringField(
+  fields: Record<string, FirestoreValue>,
+  key: string,
+): string | null {
+  const f = fields[key];
+  if (!f) return null;
+  if (typeof f.timestampValue === 'string') return f.timestampValue;
+  if (typeof f.stringValue === 'string') return f.stringValue;
+  return null;
 }
 
 function readNumberField(fields: Record<string, FirestoreValue>, key: string): number | null {
@@ -147,7 +220,7 @@ function parseFirestoreDocument(doc: FirestoreDocument, expectedMode: Mode): Lea
   const misses = readNumberField(doc.fields, 'misses');
   const accuracy = readNumberField(doc.fields, 'accuracy');
   const elapsedSeconds = readNumberField(doc.fields, 'elapsedSeconds');
-  const updatedAt = readStringField(doc.fields, 'updatedAt') ?? '';
+  const updatedAt = readTimestampOrStringField(doc.fields, 'updatedAt') ?? '';
 
   if (
     !handle ||
@@ -157,9 +230,14 @@ function parseFirestoreDocument(doc: FirestoreDocument, expectedMode: Mode): Lea
     misses === null ||
     accuracy === null ||
     elapsedSeconds === null ||
-    score < 0 ||
-    clears < 0 ||
-    score > clears * 30
+    !isValidScoreSubmission({
+      mode: expectedMode,
+      score,
+      clears,
+      misses,
+      accuracy,
+      elapsedSeconds,
+    })
   ) {
     return null;
   }
@@ -195,17 +273,38 @@ async function fetchWithTimeout(
 export class FirebaseLeaderboardService {
   private readonly config: FirebaseConfig;
   private readonly fetchImpl: FetchLike;
+  private readonly getAppCheckToken?: AppCheckTokenProvider;
 
   constructor(
     config: FirebaseConfig = getFirebaseConfig(),
     fetchImpl: FetchLike = (input, init) => fetch(input, init),
+    getAppCheckToken?: AppCheckTokenProvider,
   ) {
     this.config = config;
     this.fetchImpl = fetchImpl;
+    this.getAppCheckToken = getAppCheckToken;
   }
 
   isConfigured(): boolean {
     return isLeaderboardConfigured(this.config);
+  }
+
+  private async buildHeaders(base: Record<string, string>): Promise<Record<string, string>> {
+    const headers: Record<string, string> = {
+      ...base,
+      'X-Goog-Api-Key': this.config.apiKey,
+    };
+    if (this.getAppCheckToken) {
+      try {
+        const token = await this.getAppCheckToken();
+        if (token) {
+          headers['X-Firebase-AppCheck'] = token;
+        }
+      } catch {
+        // Proceed without header if App Check provider is unavailable on device
+      }
+    }
+    return headers;
   }
 
   async ensureSession(
@@ -231,10 +330,10 @@ export class FirebaseLeaderboardService {
   }
 
   private async signUpAnonymously(nowMs: number): Promise<FirebaseSession | null> {
-    const url = `https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(this.config.apiKey)}`;
+    const url = 'https://identitytoolkit.googleapis.com/v1/accounts:signUp';
     const res = await fetchWithTimeout(this.fetchImpl, url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: await this.buildHeaders({ 'Content-Type': 'application/json' }),
       body: JSON.stringify({ returnSecureToken: true }),
     });
     if (!res.ok) {
@@ -263,10 +362,12 @@ export class FirebaseLeaderboardService {
     nowMs: number,
   ): Promise<FirebaseSession | null> {
     try {
-      const url = `https://securetoken.googleapis.com/v1/token?key=${encodeURIComponent(this.config.apiKey)}`;
+      const url = 'https://securetoken.googleapis.com/v1/token';
       const res = await fetchWithTimeout(this.fetchImpl, url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        headers: await this.buildHeaders({
+          'Content-Type': 'application/x-www-form-urlencoded',
+        }),
         body: `grant_type=refresh_token&refresh_token=${encodeURIComponent(refreshToken)}`,
       });
       if (!res.ok) {
@@ -304,16 +405,17 @@ export class FirebaseLeaderboardService {
     }
 
     try {
+      const safeLimit = Math.max(1, Math.min(50, Math.floor(limit)));
       const collectionId = collectionNameForMode(mode);
-      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(this.config.projectId)}/databases/(default)/documents:runQuery?key=${encodeURIComponent(this.config.apiKey)}`;
+      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(this.config.projectId)}/databases/(default)/documents:runQuery`;
       const res = await fetchWithTimeout(this.fetchImpl, url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: await this.buildHeaders({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({
           structuredQuery: {
             from: [{ collectionId }],
             orderBy: [{ field: { fieldPath: 'score' }, direction: 'DESCENDING' }],
-            limit,
+            limit: safeLimit,
           },
         }),
       });
@@ -386,9 +488,7 @@ export class FirebaseLeaderboardService {
       };
     }
 
-    const score = Math.floor(submission.score);
-    const clears = Math.floor(submission.clears);
-    if (score < 0 || clears < 0 || score > clears * 30) {
+    if (!isValidScoreSubmission(submission)) {
       return {
         ok: false,
         configured: true,
@@ -397,6 +497,12 @@ export class FirebaseLeaderboardService {
         error: 'Score outside valid bounds.',
       };
     }
+
+    const score = Math.floor(submission.score);
+    const clears = Math.floor(submission.clears);
+    const misses = Math.max(0, Math.floor(submission.misses));
+    const accuracy = Math.max(0, Math.min(100, Math.floor(submission.accuracy)));
+    const elapsedSeconds = Math.max(0, submission.elapsedSeconds);
 
     let session = currentSession;
     try {
@@ -411,51 +517,60 @@ export class FirebaseLeaderboardService {
       }
 
       const collectionId = collectionNameForMode(submission.mode);
-      const url = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(this.config.projectId)}/databases/(default)/documents/${collectionId}/${encodeURIComponent(session.uid)}?key=${encodeURIComponent(this.config.apiKey)}`;
+      const commitUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(this.config.projectId)}/databases/(default)/documents:commit`;
 
-      const payload = {
-        fields: {
-          handle: { stringValue: handleCheck.handle },
-          mode: { stringValue: submission.mode },
-          score: { integerValue: String(score) },
-          clears: { integerValue: String(clears) },
-          misses: { integerValue: String(Math.max(0, Math.floor(submission.misses))) },
-          accuracy: {
-            integerValue: String(Math.max(0, Math.min(100, Math.floor(submission.accuracy)))),
-          },
-          elapsedSeconds: { doubleValue: Math.max(0, submission.elapsedSeconds) },
-          updatedAt: { stringValue: submission.updatedAt },
-        },
+      const sendCommit = async (activeSession: FirebaseSession): Promise<Response> => {
+        const docName = `projects/${this.config.projectId}/databases/(default)/documents/${collectionId}/${activeSession.uid}`;
+        const body = {
+          writes: [
+            {
+              update: {
+                name: docName,
+                fields: {
+                  handle: { stringValue: handleCheck.handle },
+                  mode: { stringValue: submission.mode },
+                  score: { integerValue: String(score) },
+                  clears: { integerValue: String(clears) },
+                  misses: { integerValue: String(misses) },
+                  accuracy: { integerValue: String(accuracy) },
+                  elapsedSeconds: { doubleValue: elapsedSeconds },
+                },
+              },
+              updateTransforms: [
+                {
+                  fieldPath: 'updatedAt',
+                  setToServerValue: 'REQUEST_TIME',
+                },
+              ],
+            },
+          ],
+        };
+
+        return fetchWithTimeout(this.fetchImpl, commitUrl, {
+          method: 'POST',
+          headers: await this.buildHeaders({
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${activeSession.idToken}`,
+          }),
+          body: JSON.stringify(body),
+        });
       };
 
-      let res = await fetchWithTimeout(this.fetchImpl, url, {
-        method: 'PATCH',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.idToken}`,
-        },
-        body: JSON.stringify(payload),
-      });
+      let res = await sendCommit(session);
 
-      // If existing stored token was rejected (e.g., revoked), refresh once cleanly
+      // On 401, refresh token first to preserve uid, then fall back to new anon signup and rebuild doc path
       if (res.status === 401) {
-        const fresh = await this.signUpAnonymously(nowMs);
-        if (fresh) {
-          session = fresh;
-          res = await fetchWithTimeout(this.fetchImpl, url, {
-            method: 'PATCH',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${session.idToken}`,
-            },
-            body: JSON.stringify(payload),
-          });
+        const refreshed = session.refreshToken
+          ? await this.refreshIdToken(session.refreshToken, nowMs)
+          : null;
+        const recovered = refreshed ?? (await this.signUpAnonymously(nowMs));
+        if (recovered) {
+          session = recovered;
+          res = await sendCommit(session);
         }
       }
 
       if (!res.ok) {
-        // Firestore rule rejects if cloud already holds a strictly higher personal best (403);
-        // treat higher-best-already-in-cloud gracefully without blocking future syncs.
         return {
           ok: false,
           configured: true,

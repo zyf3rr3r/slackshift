@@ -3,6 +3,8 @@ service cloud.firestore {
   match /databases/{database}/documents {
     function validScoreEntry(expectedMode, uid) {
       let data = request.resource.data;
+      let totalAttempts = data.clears + data.misses;
+      let expectedAcc = (100.0 * data.clears) / totalAttempts;
       return request.auth != null
         && request.auth.uid == uid
         && data.keys().hasOnly([
@@ -23,44 +25,72 @@ service cloud.firestore {
         && data.misses is int
         && data.accuracy is int
         && data.elapsedSeconds is number
-        && data.score >= 0
-        && data.clears >= 0
+        && data.clears >= 1
+        && data.clears <= 2000
+        && data.score >= 10
         && data.misses >= 0
+        && ((expectedMode == 'practice' && data.misses <= 2000) || (expectedMode != 'practice' && data.misses <= 3))
+        && totalAttempts > 0
         && data.accuracy >= 0
         && data.accuracy <= 100
-        && data.elapsedSeconds >= 0
-        && data.score <= data.clears * 30
-        && data.updatedAt is string;
+        && data.accuracy <= expectedAcc + 1.0
+        && data.accuracy >= expectedAcc - 1.0
+        && data.elapsedSeconds >= totalAttempts * 1.7
+        && data.elapsedSeconds <= 14400
+        && (
+          (data.clears < 10 && data.score <= data.clears * 20 + (data.clears * (data.clears - 1)) / 2)
+          || (data.clears >= 10 && data.score <= data.clears * 30 - 55)
+        )
+        && data.updatedAt is timestamp
+        && data.updatedAt == request.time;
+    }
+
+    function withinWriteCooldown() {
+      return resource == null
+        || !(resource.data.updatedAt is timestamp)
+        || request.time >= resource.data.updatedAt + duration.value(10, 's');
     }
 
     function allowWrite(expectedMode, uid) {
       return validScoreEntry(expectedMode, uid)
+        && withinWriteCooldown()
         && (
           resource == null
           || request.resource.data.score > resource.data.score
           || (
             request.resource.data.score == resource.data.score
             && request.resource.data.handle != resource.data.handle
+            && request.resource.data.clears == resource.data.clears
+            && request.resource.data.misses == resource.data.misses
+            && request.resource.data.accuracy == resource.data.accuracy
+            && request.resource.data.elapsedSeconds == resource.data.elapsedSeconds
           )
         );
     }
 
     match /leaderboards_normal/{uid} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if request.query.limit <= 50;
       allow create, update: if allowWrite('normal', uid);
       allow delete: if false;
     }
 
     match /leaderboards_expert/{uid} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if request.query.limit <= 50;
       allow create, update: if allowWrite('expert', uid);
       allow delete: if false;
     }
 
     match /leaderboards_practice/{uid} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if request.query.limit <= 50;
       allow create, update: if allowWrite('practice', uid);
       allow delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

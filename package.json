@@ -13,8 +13,10 @@
     "test": "jest",
     "test:ci": "jest --runInBand",
     "doctor": "npx expo-doctor",
-    "apk:preview": "cd android && gradlew.bat assembleRelease -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true --no-daemon",
-    "aab:production": "cd android && gradlew.bat bundleRelease -Pexpo.useLegacyPackaging=false --no-daemon"
+    "check:env": "node scripts/check-release-env.cjs",
+    "apk:preview": "node scripts/check-release-env.cjs && cd android && gradlew.bat assembleRelease -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true -Pslackshift.allowDebugSigning=true --no-daemon",
+    "apk:release": "node scripts/check-release-env.cjs --require-signing && cd android && gradlew.bat assembleRelease -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true --no-daemon",
+    "aab:production": "node scripts/check-release-env.cjs --require-signing && cd android && gradlew.bat bundleRelease -Pexpo.useLegacyPackaging=false --no-daemon"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
@@ -24,6 +26,7 @@
     "expo-audio": "~58.0.12",
     "expo-clipboard": "~58.0.4",
     "expo-haptics": "~58.0.8",
+    "expo-secure-store": "~58.0.3",
     "expo-splash-screen": "~58.0.15",
     "expo-status-bar": "~58.0.5",
     "react": "19.3.0",
@@ -41,5 +44,9 @@
     "jest": "^30.5.2",
     "ts-jest": "^29.4.15",
     "typescript": "~6.0.3"
+  },
+  "overrides": {
+    "glob": "^14.0.7",
+    "minimatch@^7.0.0 || ^8.0.0 || ^9.0.0 || ^10.0.0 || ^11.0.0": "^11.0.9"
   }
 }

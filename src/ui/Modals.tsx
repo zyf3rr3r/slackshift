@@ -316,7 +316,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       ))}
       <Text style={[TYPE.caption, { color: storageError ? palette.miss : palette.muted }]}>
         {storageError ??
-          'Settings and scores stay locally on your device with no network connection.'}
+          (leaderboardOptIn
+            ? 'Local records stay on this device. With global sharing on, your handle and best scores sync online.'
+            : 'Global sharing is off. Settings and records stay only on this device.')}
       </Text>
       <CraftButton
         testID="settings-done-btn"

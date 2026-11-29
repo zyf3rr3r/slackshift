@@ -12,6 +12,7 @@ module.exports = defineConfig([
       'reference/**',
       'scripts/**',
       'plugins/**',
+      'site/**',
     ],
   },
 ]);
