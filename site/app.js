@@ -8,8 +8,8 @@
   const DEFAULT_APK_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/v1.0.0/slackshift-v1.0.0.apk`;
   const DEFAULT_APK_NAME = 'slackshift-v1.0.0.apk';
   const DEFAULT_APK_TAG = 'v1.0.0';
-  const DEFAULT_APK_SIZE = '25.98 MB';
-  const DEFAULT_APK_SHA = '7424bfd284c1df31d5ad1bbc6a4d1c20496cf182d6bc4c1be68726792121d8de';
+  const DEFAULT_APK_SIZE = '26.04 MB';
+  const DEFAULT_APK_SHA = '0ed196029362e0629579b9a086c0c7c903dcb42850508906f7cb5398f941ef36';
 
   const ROPE_MIN = 40;
   const ROPE_MAX = 160;
