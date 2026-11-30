@@ -347,6 +347,14 @@ a {
   color: var(--muted);
 }
 
+.download-sha {
+  margin: 0;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 0.75rem;
+  color: var(--muted);
+  word-break: break-all;
+}
+
 /* Interactive Workbench Demo */
 .workbench-shell {
   background: var(--paper);

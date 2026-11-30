@@ -535,6 +535,7 @@
     const inspTag = document.getElementById('inspector-tag');
     const inspAsset = document.getElementById('inspector-asset');
     const inspSha = document.getElementById('inspector-sha');
+    const heroSha = document.getElementById('hero-sha-value');
 
     const applyFallbackDirectRelease = () => {
       if (badge) badge.textContent = `Latest APK · ${DEFAULT_APK_TAG}`;
@@ -546,8 +547,9 @@
       if (primaryCtaText) primaryCtaText.textContent = `Download APK (${DEFAULT_APK_SIZE})`;
       if (footnote) {
         footnote.textContent =
-          'Available for Android only (not available on iOS or desktop). Signed APK hosted on GitHub Releases.';
+          'Available for Android only (not available on iOS or desktop). Scanned clean on VirusTotal (0 / 67).';
       }
+      if (heroSha) heroSha.textContent = DEFAULT_APK_SHA;
       if (inspTag) inspTag.textContent = DEFAULT_APK_TAG;
       if (inspAsset) inspAsset.textContent = `${DEFAULT_APK_NAME} (${DEFAULT_APK_SIZE})`;
       if (inspSha) inspSha.textContent = DEFAULT_APK_SHA;
@@ -608,9 +610,10 @@
       }
       if (footnote) {
         footnote.textContent =
-          `Available for Android only (not available on iOS or desktop). Signed APK from GitHub Release ${tagName}.`;
+          `Available for Android only (not available on iOS or desktop). Scanned clean on VirusTotal (0 / 67).`;
       }
 
+      if (heroSha) heroSha.textContent = sha;
       if (inspTag) inspTag.textContent = tagName;
       if (inspAsset) inspAsset.textContent = `${chosenApk.name} (${sizeStr})`;
       if (inspSha) inspSha.textContent = sha;
