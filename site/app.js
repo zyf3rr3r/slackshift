@@ -5,6 +5,11 @@
   const REPO_NAME = 'slackshift';
   const RELEASES_PAGE = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases`;
   const RELEASES_API = `https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases`;
+  const DEFAULT_APK_URL = `https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/v1.0.0/slackshift-v1.0.0.apk`;
+  const DEFAULT_APK_NAME = 'slackshift-v1.0.0.apk';
+  const DEFAULT_APK_TAG = 'v1.0.0';
+  const DEFAULT_APK_SIZE = '18.97 MB';
+  const DEFAULT_APK_SHA = '73b4f792e8176e52670465e77a7fc4e56a8c60606d767d0c35e824cdc6f894cd';
 
   const ROPE_MIN = 40;
   const ROPE_MAX = 160;
@@ -531,7 +536,24 @@
     const inspAsset = document.getElementById('inspector-asset');
     const inspSha = document.getElementById('inspector-sha');
 
-    if (badge) badge.textContent = 'Checking GitHub Releases...';
+    const applyFallbackDirectRelease = () => {
+      if (badge) badge.textContent = `Latest APK · ${DEFAULT_APK_TAG}`;
+      if (metaLine) metaLine.textContent = `Android only · ${DEFAULT_APK_SIZE} · Offline · No ads`;
+      if (primaryLink) {
+        primaryLink.href = DEFAULT_APK_URL;
+        primaryLink.setAttribute('download', DEFAULT_APK_NAME);
+      }
+      if (primaryCtaText) primaryCtaText.textContent = `Download APK (${DEFAULT_APK_SIZE})`;
+      if (footnote) {
+        footnote.textContent =
+          'Available for Android only (not available on iOS or desktop). Signed APK hosted on GitHub Releases.';
+      }
+      if (inspTag) inspTag.textContent = DEFAULT_APK_TAG;
+      if (inspAsset) inspAsset.textContent = `${DEFAULT_APK_NAME} (${DEFAULT_APK_SIZE})`;
+      if (inspSha) inspSha.textContent = DEFAULT_APK_SHA;
+    };
+
+    applyFallbackDirectRelease();
     if (retryBtn) retryBtn.classList.add('hidden');
 
     try {
@@ -539,22 +561,8 @@
         headers: { Accept: 'application/vnd.github+json' },
       });
 
-      if (res.status === 404) {
-        if (badge) badge.textContent = 'Release pending';
-        if (metaLine) metaLine.textContent = 'Android APK · Offline · No ads';
-        if (primaryLink) primaryLink.href = RELEASES_PAGE;
-        if (primaryCtaText) primaryCtaText.textContent = 'Download APK';
-        if (footnote) {
-          footnote.textContent =
-            'Direct signed Android APK via GitHub Releases. Plays offline with optional global leaderboard.';
-        }
-        if (inspTag) inspTag.textContent = 'Awaiting first release';
-        if (retryBtn) retryBtn.classList.remove('hidden');
-        return;
-      }
-
       if (!res.ok) {
-        throw new Error(`GitHub API ${res.status}`);
+        return;
       }
 
       const releases = await res.json();
@@ -577,51 +585,38 @@
       }
 
       if (!chosenRelease || !chosenApk) {
-        const latestRel = validReleases[0] || null;
-        if (badge) {
-          badge.textContent = latestRel
-            ? `Release ${latestRel.tag_name || 'available'}`
-            : 'Release pending';
-        }
-        if (metaLine) metaLine.textContent = 'Android APK · Offline · No ads';
-        if (primaryLink) primaryLink.href = (latestRel && latestRel.html_url) || RELEASES_PAGE;
-        if (primaryCtaText) primaryCtaText.textContent = 'Download APK';
-        if (inspTag) inspTag.textContent = (latestRel && latestRel.tag_name) || 'Awaiting release';
         return;
       }
 
-      const tagName = String(chosenRelease.tag_name || chosenRelease.name || 'Latest');
-      const sizeStr = formatBytesToMb(Number(chosenApk.size));
+      const tagName = String(chosenRelease.tag_name || chosenRelease.name || DEFAULT_APK_TAG);
+      const sizeStr = formatBytesToMb(Number(chosenApk.size)) || DEFAULT_APK_SIZE;
       const pubDate = formatIsoDate(chosenRelease.published_at);
-      const sha = extractSha256(chosenRelease.body);
+      const sha = extractSha256(chosenRelease.body) || DEFAULT_APK_SHA;
 
       if (badge) badge.textContent = `Latest APK · ${tagName}`;
       if (metaLine) {
-        metaLine.textContent = [chosenApk.name, sizeStr, pubDate].filter(Boolean).join(' · ');
+        metaLine.textContent = ['Android only', chosenApk.name, sizeStr, pubDate]
+          .filter(Boolean)
+          .join(' · ');
       }
-      if (primaryLink) primaryLink.href = chosenApk.browser_download_url;
+      if (primaryLink) {
+        primaryLink.href = chosenApk.browser_download_url;
+        primaryLink.setAttribute('download', chosenApk.name);
+      }
       if (primaryCtaText) {
-        primaryCtaText.textContent = sizeStr ? `Download APK (${sizeStr})` : 'Download APK';
+        primaryCtaText.textContent = `Download APK (${sizeStr})`;
       }
       if (footnote) {
-        footnote.textContent = `Signed APK from GitHub Release ${tagName}.`;
+        footnote.textContent =
+          `Available for Android only (not available on iOS or desktop). Signed APK from GitHub Release ${tagName}.`;
       }
 
       if (inspTag) inspTag.textContent = tagName;
-      if (inspAsset) {
-        inspAsset.textContent = sizeStr ? `${chosenApk.name} (${sizeStr})` : chosenApk.name;
-      }
-      if (inspSha) inspSha.textContent = sha || 'Listed in GitHub release notes';
+      if (inspAsset) inspAsset.textContent = `${chosenApk.name} (${sizeStr})`;
+      if (inspSha) inspSha.textContent = sha;
     } catch {
-      if (badge) badge.textContent = 'GitHub Releases';
-      if (metaLine) metaLine.textContent = 'Android APK · Offline · No ads';
-      if (primaryLink) primaryLink.href = RELEASES_PAGE;
-      if (primaryCtaText) primaryCtaText.textContent = 'Download APK';
-      if (footnote) {
-        footnote.textContent =
-          'Could not check live release version right now. Tap Download APK to open GitHub Releases.';
-      }
-      if (retryBtn) retryBtn.classList.remove('hidden');
+      // Keep direct v1.0.0 APK link intact when offline or rate-limited
+      applyFallbackDirectRelease();
     }
   }
 
