@@ -5,7 +5,8 @@ function loadDotEnvIfPresent(envPath) {
   if (!fs.existsSync(envPath)) {
     return;
   }
-  const lines = fs.readFileSync(envPath, 'utf8').split(/\r?\n/);
+  const content = fs.readFileSync(envPath, 'utf8').replace(/^\uFEFF/, '');
+  const lines = content.split(/\r?\n/);
   for (const raw of lines) {
     const line = raw.trim();
     if (!line || line.startsWith('#')) continue;
@@ -40,7 +41,8 @@ for (const key of requiredEnv) {
 
 if (requireSigning) {
   for (const key of signingEnv) {
-    if (!process.env[key] || !String(process.env[key]).trim()) {
+    const val = process.env[key] ? String(process.env[key]).trim() : '';
+    if (!val || val === 'YOUR_PASSWORD') {
       missing.push(key);
     }
   }

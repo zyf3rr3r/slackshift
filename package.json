@@ -14,9 +14,9 @@
     "test:ci": "jest --runInBand",
     "doctor": "npx expo-doctor",
     "check:env": "node scripts/check-release-env.cjs",
-    "apk:preview": "node scripts/check-release-env.cjs && cd android && gradlew.bat assembleRelease -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true -Pslackshift.allowDebugSigning=true --no-daemon",
-    "apk:release": "node scripts/check-release-env.cjs --require-signing && cd android && gradlew.bat assembleRelease -PreactNativeArchitectures=arm64-v8a -Pexpo.useLegacyPackaging=true --no-daemon",
-    "aab:production": "node scripts/check-release-env.cjs --require-signing && cd android && gradlew.bat bundleRelease -Pexpo.useLegacyPackaging=false --no-daemon"
+    "apk:preview": "node scripts/build-android.cjs apk:preview",
+    "apk:release": "node scripts/build-android.cjs apk:release",
+    "aab:production": "node scripts/build-android.cjs aab:production"
   },
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
