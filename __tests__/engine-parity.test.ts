@@ -1,8 +1,10 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import vm from 'vm';
 import {
+  ROPE_MAX,
+  ROPE_MIN,
+  ROPE_TOTAL,
   computeBand,
   computeDifficulty,
   computePeriod,
@@ -13,7 +15,6 @@ import {
   stepGame,
   type LaneIndex,
   type Mode,
-  type RopeLengths,
 } from '../src/engine';
 
 interface PairVector {
@@ -77,13 +78,7 @@ describe('Reference integrity (SHA-256)', () => {
   });
 });
 
-describe('Parity fixtures (all 189 vectors from reference/parity-fixtures.json)', () => {
-  test('fixture counts match specification (60 pair, 84 bob, 45 gates)', () => {
-    expect(FIXTURES.pair).toHaveLength(60);
-    expect(FIXTURES.bob).toHaveLength(84);
-    expect(FIXTURES.gates).toHaveLength(45);
-  });
-
+describe('Rope transfer parity (144 move vectors from reference/parity-fixtures.json)', () => {
   test('all 60 movePair vectors match within 1e-8', () => {
     for (const v of FIXTURES.pair) {
       const res = movePair(v.before, v.i, v.j, v.delta);
@@ -102,159 +97,62 @@ describe('Parity fixtures (all 189 vectors from reference/parity-fixtures.json)'
       }
     }
   });
-
-  test('all 45 gate generation vectors match target, band, period, and exact seedAfter', () => {
-    for (const v of FIXTURES.gates) {
-      const res = generateGate({
-        currentLengths: v.before,
-        prevTarget: [100, 100, 100],
-        prevGateNumber: 0,
-        mode: v.mode,
-        clears: v.clears,
-        seed: v.seed,
-      });
-
-      expect(res.seed).toBe(v.seedAfter);
-      expect(Math.abs(res.gate.band - v.band)).toBeLessThanOrEqual(1e-8);
-      expect(Math.abs(res.gate.period - v.period)).toBeLessThanOrEqual(1e-8);
-      for (let k = 0; k < 3; k++) {
-        expect(Math.abs(res.gate.target[k]! - v.target[k]!)).toBeLessThanOrEqual(1e-8);
-      }
-    }
-  });
 });
 
-describe('Multi-gate sequence parity against reference/slackshift-2.html', () => {
-  test('15-gate seeded run matches HTML reference engine gate-for-gate and score-for-score', () => {
-    const htmlLines = fs
-      .readFileSync(path.join(REFERENCE_DIR, 'slackshift-2.html'), 'utf8')
-      .split('\n');
+describe('Unified single-mode escalating curve & deterministic gate generation', () => {
+  test('starts calm and slow at clear 0 and ramps smoothly to peak speed and tight bands', () => {
+    const d0 = computeDifficulty('normal', 0);
+    expect(d0).toBe(0);
+    expect(computeBand(d0)).toBeCloseTo(23.0, 8);
+    expect(computePeriod(d0)).toBeCloseTo(5.4, 8);
 
-    const ctx = vm.createContext({ Math });
-    vm.runInContext(
-      `const clamp=(v,a,b)=>Math.max(a,Math.min(b,v)),lerp=(a,b,t)=>a+(b-a)*t,SL={min:40,max:160,total:300};
-       let seed=1337,mode='normal',clears=0,misses=0,combo=0,score=0,lives=3,state='playing';
-       ${htmlLines.slice(11, 14).join('\n')}
-       this.runSequence = () => {
-         const s = initSlack();
-         const log = [];
-         for (let step = 0; step < 15; step++) {
-           if (step % 5 !== 4) {
-             // Align near target with deterministic small offset
-             const target = s.target;
-             moveBob(s, 0, target[0]);
-             movePair(s, 1, 2, target[1] - s.len[1]);
-           } else {
-             // Deliberate miss
-             moveBob(s, 0, s.target[0] > 100 ? 40 : 160);
-           }
-           const errors = s.len.map((x,i) => Math.abs(x - s.target[i]));
-           const ok = errors.every(x => x <= s.band);
-           const quality = clamp(1 - Math.max(...errors) / s.band, 0, 1);
-           if (ok) {
-             clears++; combo++;
-             score += 10 + Math.round(quality * 10) + Math.min(10, combo - 1);
-           } else {
-             misses++; combo = 0; lives--;
-           }
-           log.push({
-             gate: s.gate,
-             target: [...s.target],
-             band: s.band,
-             period: s.period,
-             score, clears, misses, combo, lives, seed
-           });
-           if (lives <= 0) break;
-           makeGate(s);
-         }
-         return log;
-       };`,
-      ctx,
-    );
+    const d20 = computeDifficulty('normal', 20);
+    expect(d20).toBeCloseTo(9.0, 8);
+    expect(computeBand(d20)).toBeCloseTo(14.45, 8);
+    expect(computePeriod(d20)).toBeCloseTo(3.555, 8);
+    expect(computePeriod(d20)).toBeLessThan(computePeriod(d0));
+    expect(computeBand(d20)).toBeLessThan(computeBand(d0));
 
-    const expectedLog = (ctx as unknown as {
-      runSequence: () => {
-        gate: number;
-        target: RopeLengths;
-        band: number;
-        period: number;
-        score: number;
-        clears: number;
-        misses: number;
-        combo: number;
-        lives: number;
-        seed: number;
-      }[];
-    }).runSequence();
-
-    let state = stepGame(createInitialState('normal'), {
-      type: 'startRun',
-      mode: 'normal',
-      seed: 1337,
-    }).state;
-
-    for (let step = 0; step < expectedLog.length; step++) {
-      const exp = expectedLog[step]!;
-      expect(state.gate.number).toBe(exp.gate);
-      for (let k = 0; k < 3; k++) {
-        expect(Math.abs(state.gate.target[k]! - exp.target[k]!)).toBeLessThanOrEqual(1e-8);
-      }
-      expect(Math.abs(state.gate.band - exp.band)).toBeLessThanOrEqual(1e-8);
-      expect(Math.abs(state.gate.period - exp.period)).toBeLessThanOrEqual(1e-8);
-
-      if (step % 5 !== 4) {
-        const target = state.gate.target;
-        state = stepGame(state, { type: 'moveBob', lane: 0, targetLength: target[0] }).state;
-        state = stepGame(state, {
-          type: 'movePair',
-          from: 1,
-          to: 2,
-          delta: target[1] - state.lengths[1],
-        }).state;
-      } else {
-        state = stepGame(state, {
-          type: 'moveBob',
-          lane: 0,
-          targetLength: state.gate.target[0] > 100 ? 40 : 160,
-        }).state;
-      }
-
-      // Advance clock cleanly in <=0.05s steps until gate deadline expires
-      const gateBefore = state.gate.number;
-      let guard = 0;
-      while (state.status === 'playing' && state.gate.number === gateBefore && guard < 300) {
-        state = stepGame(state, { type: 'tick', dt: 0.05 }).state;
-        guard++;
-      }
-
-      expect(state.score).toBe(exp.score);
-      expect(state.clears).toBe(exp.clears);
-      expect(state.misses).toBe(exp.misses);
-      expect(state.combo).toBe(exp.combo);
-      expect(state.lives).toBe(exp.lives);
-    }
-
-    expect(state.status).toBe('over');
-    expect(state.lives).toBe(0);
-    expect(state.misses).toBe(3);
+    const d40 = computeDifficulty('normal', 40);
+    const d99 = computeDifficulty('normal', 99);
+    expect(d40).toBe(18);
+    expect(d99).toBe(18);
+    expect(computeBand(d40)).toBeCloseTo(6.0, 8);
+    expect(computePeriod(d40)).toBeCloseTo(1.75, 8);
   });
 
-  test('difficulty caps match specification for Normal, Expert, and Practice', () => {
-    expect(computeDifficulty('normal', 0)).toBe(0);
-    expect(computeBand(0)).toBeCloseTo(21, 8);
-    expect(computePeriod(0)).toBeCloseTo(4.35, 8);
+  test('gate generation is deterministic and preserves valid rope invariants across clears', () => {
+    const a = generateGate({
+      currentLengths: [100, 100, 100],
+      prevTarget: [100, 100, 100],
+      prevGateNumber: 0,
+      mode: 'normal',
+      clears: 10,
+      seed: 1337,
+    });
+    const b = generateGate({
+      currentLengths: [100, 100, 100],
+      prevTarget: [100, 100, 100],
+      prevGateNumber: 0,
+      mode: 'normal',
+      clears: 10,
+      seed: 1337,
+    });
 
-    expect(computeDifficulty('normal', 36)).toBe(12);
-    expect(computeDifficulty('normal', 99)).toBe(12);
-    expect(computeBand(12)).toBeCloseTo(8.4, 8);
-    expect(computePeriod(12)).toBeCloseTo(2.19, 8);
+    expect(a).toEqual(b);
+    const sum = a.gate.target[0] + a.gate.target[1] + a.gate.target[2];
+    expect(Math.abs(sum - ROPE_TOTAL)).toBeLessThan(1e-8);
+    for (const len of a.gate.target) {
+      expect(len).toBeGreaterThanOrEqual(ROPE_MIN - 1e-12);
+      expect(len).toBeLessThanOrEqual(ROPE_MAX + 1e-12);
+    }
 
-    expect(computeDifficulty('expert', 0)).toBe(3);
-    expect(computeDifficulty('expert', 36)).toBe(15);
-    expect(computeDifficulty('expert', 99)).toBe(15);
-    expect(computeBand(15)).toBeCloseTo(6, 8);
-    expect(computePeriod(15)).toBeCloseTo(1.75, 8);
-
-    expect(computeDifficulty('practice', 36)).toBe(12);
+    const startState = stepGame(createInitialState('normal'), {
+      type: 'startRun',
+      mode: 'normal',
+      seed: 42,
+    }).state;
+    expect(startState.gate.period).toBeCloseTo(5.4, 8);
+    expect(startState.gate.band).toBeCloseTo(23.0, 8);
   });
 });

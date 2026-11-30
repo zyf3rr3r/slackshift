@@ -1,7 +1,6 @@
 import React, { memo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { MODE_HINTS, type Mode } from '../engine';
 import { RADII, SPACING, TYPE, type ThemeId, type ThemePalette } from '../theme';
 import { CraftButton } from './Button';
 import { HomeDemo } from './HomeDemo';
@@ -9,11 +8,9 @@ import { HomeDemo } from './HomeDemo';
 export interface HomeScreenProps {
   readonly palette: ThemePalette;
   readonly themeId: ThemeId;
-  readonly mode: Mode;
   readonly highContrast: boolean;
   readonly reducedMotion: boolean;
   readonly storageError: string | null;
-  readonly onSelectMode: (mode: Mode) => void;
   readonly onPlay: () => void;
   readonly onOpenTutorial: () => void;
   readonly onOpenThemes: () => void;
@@ -22,20 +19,12 @@ export interface HomeScreenProps {
   readonly onOpenSettings: () => void;
 }
 
-const MODES: readonly { readonly id: Mode; readonly label: string }[] = [
-  { id: 'normal', label: 'Normal' },
-  { id: 'expert', label: 'Expert' },
-  { id: 'practice', label: 'Practice' },
-];
-
 export const HomeScreen: React.FC<HomeScreenProps> = memo(function HomeScreen({
   palette,
   themeId,
-  mode,
   highContrast,
   reducedMotion,
   storageError,
-  onSelectMode,
   onPlay,
   onOpenTutorial,
   onOpenThemes,
@@ -100,24 +89,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = memo(function HomeScreen({
             </Text>
           </View>
 
-          <View style={styles.modeRow} accessibilityRole="radiogroup" accessibilityLabel="Game mode">
-            {MODES.map((m) => (
-              <CraftButton
-                key={m.id}
-                testID={`mode-${m.id}-btn`}
-                label={m.label}
-                variant="quiet"
-                selected={mode === m.id}
-                palette={palette}
-                reducedMotion={reducedMotion}
-                onPress={() => onSelectMode(m.id)}
-                style={styles.modeBtn}
-              />
-            ))}
-          </View>
-
           <Text style={[TYPE.caption, styles.modeHint, { color: palette.muted }]}>
-            {MODE_HINTS[mode]}
+            Starts calm. Builds speed and tighter gates every clear.
           </Text>
 
           <CraftButton
@@ -219,14 +192,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginVertical: 2,
     gap: 2,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  modeBtn: {
-    flex: 1,
-    paddingHorizontal: 6,
   },
   modeHint: {
     textAlign: 'center',

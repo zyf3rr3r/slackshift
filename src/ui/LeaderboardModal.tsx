@@ -8,15 +8,14 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import type { Mode } from '../engine';
-import { validateHandle, type LeaderboardEntry } from '../services';
+import type { LeaderboardEntry } from '../services';
+import { validateHandle } from '../services';
 import { RADII, SPACING, TOUCH_TARGET_MIN, TYPE, type ThemePalette } from '../theme';
 import { CraftButton } from './Button';
 
 export interface LeaderboardModalProps {
   readonly visible: boolean;
   readonly palette: ThemePalette;
-  readonly selectedMode: Mode;
   readonly handle: string;
   readonly currentUid: string | null;
   readonly configured: boolean;
@@ -26,23 +25,15 @@ export interface LeaderboardModalProps {
   readonly entries: readonly LeaderboardEntry[];
   readonly pendingCount: number;
   readonly reducedMotion: boolean;
-  readonly onSelectMode: (mode: Mode) => void;
   readonly onSaveHandle: (nextHandle: string) => Promise<{ ok: boolean; error: string | null }>;
   readonly onRefresh: () => void;
   readonly onClose: () => void;
 }
 
-const MODES: readonly { readonly id: Mode; readonly label: string }[] = [
-  { id: 'normal', label: 'Normal' },
-  { id: 'expert', label: 'Expert' },
-  { id: 'practice', label: 'Practice' },
-];
-
 type LeaderboardCardProps = Omit<LeaderboardModalProps, 'visible'>;
 
 const LeaderboardCard: React.FC<LeaderboardCardProps> = ({
   palette,
-  selectedMode,
   handle,
   currentUid,
   configured,
@@ -52,7 +43,6 @@ const LeaderboardCard: React.FC<LeaderboardCardProps> = ({
   entries,
   pendingCount,
   reducedMotion,
-  onSelectMode,
   onSaveHandle,
   onRefresh,
   onClose,
@@ -95,7 +85,7 @@ const LeaderboardCard: React.FC<LeaderboardCardProps> = ({
         <View style={styles.headerTitleWrap}>
           <Text style={[TYPE.modalTitle, { color: palette.ink }]}>Global standings</Text>
           <Text style={[TYPE.caption, { color: palette.muted }]}>
-            Top verified personal bests per mode.
+            Top verified personal bests worldwide.
           </Text>
         </View>
         <CraftButton
@@ -107,27 +97,6 @@ const LeaderboardCard: React.FC<LeaderboardCardProps> = ({
           reducedMotion={reducedMotion}
           onPress={onRefresh}
         />
-      </View>
-
-      <View
-        style={styles.modeRow}
-        accessibilityRole="tablist"
-        accessibilityLabel="Leaderboard mode"
-      >
-        {MODES.map((m) => (
-          <CraftButton
-            key={m.id}
-            testID={`lb-mode-${m.id}`}
-            label={m.label}
-            variant="quiet"
-            compact
-            selected={selectedMode === m.id}
-            palette={palette}
-            reducedMotion={reducedMotion}
-            onPress={() => onSelectMode(m.id)}
-            style={styles.modeBtn}
-          />
-        ))}
       </View>
 
       <View
@@ -217,7 +186,7 @@ const LeaderboardCard: React.FC<LeaderboardCardProps> = ({
         >
           <Text style={[TYPE.body, { color: palette.ink }]}>Loading global standings...</Text>
           <Text style={[TYPE.caption, { color: palette.muted }]}>
-            Fetching {selectedMode} standings.
+            Fetching global standings.
           </Text>
         </View>
       ) : error && entries.length === 0 ? (
@@ -247,9 +216,7 @@ const LeaderboardCard: React.FC<LeaderboardCardProps> = ({
             { backgroundColor: palette.soft, borderColor: palette.line },
           ]}
         >
-          <Text style={[TYPE.button, { color: palette.ink }]}>
-            No global scores for {selectedMode} yet.
-          </Text>
+          <Text style={[TYPE.button, { color: palette.ink }]}>No global scores yet.</Text>
           <Text style={[TYPE.caption, { color: palette.muted }]}>
             Save a workshop handle and complete a run to claim #1.
           </Text>
@@ -406,14 +373,6 @@ const styles = StyleSheet.create({
   headerTitleWrap: {
     flex: 1,
     gap: 2,
-  },
-  modeRow: {
-    flexDirection: 'row',
-    gap: 6,
-  },
-  modeBtn: {
-    flex: 1,
-    paddingHorizontal: 6,
   },
   handleBox: {
     borderRadius: RADII.md,

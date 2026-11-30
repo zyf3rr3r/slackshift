@@ -80,6 +80,64 @@
   const band = 14;
   let draggingLane = -1;
   let dragOffset = 0;
+  let soundEnabled = true;
+  let webAudioCtx = null;
+  let lastTickMs = 0;
+  let wasAllAligned = false;
+
+  function ensureWebAudio() {
+    if (!soundEnabled) return null;
+    const Ctor = window.AudioContext || window.webkitAudioContext;
+    if (!Ctor) return null;
+    if (!webAudioCtx) {
+      webAudioCtx = new Ctor();
+    }
+    if (webAudioCtx.state === 'suspended') {
+      void webAudioCtx.resume();
+    }
+    return webAudioCtx;
+  }
+
+  function playWebTick() {
+    const nowMs = performance.now();
+    if (nowMs - lastTickMs < 75) return;
+    lastTickMs = nowMs;
+    const ctx = ensureWebAudio();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(1040, now);
+    osc.frequency.exponentialRampToValueAtTime(520, now + 0.036);
+    gain.gain.setValueAtTime(0.08, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.042);
+  }
+
+  function playWebAlignedChord() {
+    const ctx = ensureWebAudio();
+    if (!ctx) return;
+    const notes = [587.33, 739.99, 880.0, 1174.66];
+    notes.forEach((freq, idx) => {
+      const start = ctx.currentTime + idx * 0.042;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.09, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.26);
+    });
+  }
 
   function clamp(v, min, max) {
     return Math.max(min, Math.min(max, v));
@@ -265,6 +323,11 @@
           ? 'Gate aligned across all three lanes. Try a new target.'
           : `${alignedCount} of 3 lanes inside target zone.`;
     }
+    const allAligned = alignedCount === 3;
+    if (allAligned && !wasAllAligned) {
+      playWebAlignedChord();
+    }
+    wasAllAligned = allAligned;
   }
 
   function setupCanvasDemo() {
@@ -302,7 +365,11 @@
       if (draggingLane < 0) return;
       const pt = toCanvasCoords(ev);
       const desired = yToLen(pt.y - dragOffset);
-      lengths = moveBob(lengths, draggingLane, desired);
+      const nextLengths = moveBob(lengths, draggingLane, desired);
+      if (Math.abs(nextLengths[draggingLane] - lengths[draggingLane]) > 0.25) {
+        playWebTick();
+      }
+      lengths = nextLengths;
       drawRopeDemo();
     });
 
@@ -321,10 +388,23 @@
         const delta = Number(btn.getAttribute('data-delta'));
         if (Number.isInteger(lane) && Number.isFinite(delta)) {
           lengths = moveBob(lengths, lane, lengths[lane] + delta);
+          playWebTick();
           drawRopeDemo();
         }
       });
     });
+
+    const soundBtn = document.getElementById('demo-sound-btn');
+    if (soundBtn) {
+      soundBtn.addEventListener('click', () => {
+        soundEnabled = !soundEnabled;
+        soundBtn.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
+        soundBtn.textContent = soundEnabled ? 'Sound: On' : 'Sound: Off';
+        if (soundEnabled) {
+          playWebTick();
+        }
+      });
+    }
 
     const newTargetBtn = document.getElementById('demo-new-target-btn');
     if (newTargetBtn) {

@@ -22,6 +22,7 @@ export interface PauseModalProps {
   readonly clears: number;
   readonly reducedMotion: boolean;
   readonly onResume: () => void;
+  readonly onSkipTutorial?: () => void;
   readonly onOpenSettings: () => void;
   readonly onRestart: () => void;
   readonly onGoHome: () => void;
@@ -35,6 +36,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   clears,
   reducedMotion,
   onResume,
+  onSkipTutorial,
   onOpenSettings,
   onRestart,
   onGoHome,
@@ -44,7 +46,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
     <Text style={[TYPE.modalTitle, { color: palette.ink }]}>Take your time.</Text>
     <Text style={[TYPE.body, { color: palette.muted }]}>
       {isTutorial
-        ? 'Your lesson is paused.'
+        ? 'Your first-try lesson is paused.'
         : `Active play ${formatDuration(elapsed)} · ${clears} clears`}
     </Text>
     <CraftButton
@@ -55,6 +57,15 @@ export const PauseModal: React.FC<PauseModalProps> = ({
       reducedMotion={reducedMotion}
       onPress={onResume}
     />
+    {isTutorial && onSkipTutorial ? (
+      <CraftButton
+        testID="pause-skip-tutorial-btn"
+        label="Skip to run"
+        palette={palette}
+        reducedMotion={reducedMotion}
+        onPress={onSkipTutorial}
+      />
+    ) : null}
     <CraftButton
       testID="pause-settings-btn"
       label="Settings"
@@ -117,7 +128,7 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
   return (
     <ModalShell visible={visible} palette={palette} onRequestClose={onGoHome}>
       <Text style={[TYPE.eyebrow, { color: palette.muted }]}>
-        {isNewBest ? 'NEW PERSONAL BEST' : 'RUN COMPLETE'} / {mode.toUpperCase()}
+        {isNewBest ? 'NEW PERSONAL BEST' : 'RUN COMPLETE'}
       </Text>
       <Text testID="results-score" style={[TYPE.resultBig, styles.tabular, { color: palette.ink }]}>
         {score.toLocaleString()}
@@ -170,7 +181,7 @@ export interface LessonCompleteModalProps {
   readonly visible: boolean;
   readonly palette: ThemePalette;
   readonly reducedMotion: boolean;
-  readonly onPlayNormal: () => void;
+  readonly onStartRun: () => void;
   readonly onGoHome: () => void;
 }
 
@@ -178,23 +189,23 @@ export const LessonCompleteModal: React.FC<LessonCompleteModalProps> = ({
   visible,
   palette,
   reducedMotion,
-  onPlayNormal,
+  onStartRun,
   onGoHome,
 }) => (
   <ModalShell visible={visible} palette={palette} onRequestClose={onGoHome}>
     <Text style={[TYPE.eyebrow, { color: palette.muted }]}>LESSON COMPLETE</Text>
     <Text style={[TYPE.modalTitle, { color: palette.ink }]}>Everything is connected.</Text>
     <Text style={[TYPE.body, { color: palette.muted }]}>
-      Rope never disappears. Align all three weights before the gate timer ends. Three misses end
-      Normal and Expert runs.
+      Rope never disappears. Gates start slow and build speed with every clear. Three misses end a
+      run.
     </Text>
     <CraftButton
-      testID="lesson-play-normal-btn"
-      label="Play Normal"
+      testID="lesson-start-run-btn"
+      label="Start run"
       variant="primary"
       palette={palette}
       reducedMotion={reducedMotion}
-      onPress={onPlayNormal}
+      onPress={onStartRun}
     />
     <CraftButton
       testID="lesson-home-btn"
@@ -215,7 +226,7 @@ export interface SettingsModalProps {
   readonly leaderboardOptIn: boolean;
   readonly storageError: string | null;
   readonly onToggleSetting: (
-    key: 'sound' | 'haptics' | 'reducedMotion' | 'highContrast' | 'strips',
+    key: 'sound' | 'music' | 'haptics' | 'reducedMotion' | 'highContrast' | 'strips',
     value: boolean,
   ) => void;
   readonly onToggleStepButtons: (value: boolean) => void;
@@ -238,6 +249,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const rows: readonly {
     readonly key:
       | 'sound'
+      | 'music'
       | 'haptics'
       | 'reducedMotion'
       | 'highContrast'
@@ -250,9 +262,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   }[] = [
     {
       key: 'sound',
-      label: 'Mechanical audio',
+      label: 'Sound effects',
       value: settings.sound,
       onChange: (v) => onToggleSetting('sound', v),
+    },
+    {
+      key: 'music',
+      label: 'Background music',
+      value: settings.music,
+      onChange: (v) => onToggleSetting('music', v),
     },
     {
       key: 'haptics',
@@ -426,10 +444,9 @@ export const RecordsModal: React.FC<RecordsModalProps> = ({
   onRequestReset,
   onClose,
 }) => {
+  const bestScore = Math.max(records.best.normal, records.best.expert, records.best.practice);
   const lines: readonly [string, string][] = [
-    ['Normal best', records.best.normal.toLocaleString()],
-    ['Expert best', records.best.expert.toLocaleString()],
-    ['Practice best', records.best.practice.toLocaleString()],
+    ['Best score', bestScore.toLocaleString()],
     ['Runs / retries', `${records.runs} / ${records.retries}`],
     ['Active play', formatDuration(records.activeSeconds)],
     ['Longest run', formatDuration(records.longestRunSeconds)],
@@ -442,7 +459,7 @@ export const RecordsModal: React.FC<RecordsModalProps> = ({
       <Text style={[TYPE.modalTitle, { color: palette.ink }]}>Your workshop.</Text>
       <Text style={[TYPE.body, { color: palette.muted }]}>
         {records.runs === 0
-          ? 'No completed runs recorded yet. Play Normal, Expert, or Practice to log your first run.'
+          ? 'No completed runs recorded yet. Play a run to log your first score.'
           : 'Only active gameplay is counted. Lessons and home demos do not affect records.'}
       </Text>
       {lines.map(([label, val]) => (

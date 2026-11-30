@@ -217,23 +217,25 @@ describe('Scoring, thresholds, combo cap, practice mode, and lifecycle', () => {
     expect(afterTick.events).toHaveLength(0);
   });
 
-  test('Practice mode never loses lives or ends on misses', () => {
-    let state = stepGame(createInitialState('practice'), {
+  test('clears progressively shorten gate period and tighten target band over longer runs', () => {
+    let state = stepGame(createInitialState('normal'), {
       type: 'startRun',
-      mode: 'practice',
+      mode: 'normal',
       seed: 11,
     }).state;
 
-    for (let m = 0; m < 5; m++) {
-      const far = state.gate.target[0] > 100 ? 40 : 160;
-      state = stepGame(state, { type: 'moveBob', lane: 0, targetLength: far }).state;
+    const initialPeriod = state.gate.period;
+    const initialBand = state.gate.band;
+
+    for (let g = 0; g < 15; g++) {
+      state = alignExactly(state);
       state = expireGate(state).state;
     }
 
     expect(state.status).toBe('playing');
-    expect(state.lives).toBe(3);
-    expect(state.misses).toBe(5);
-    expect(state.gate.number).toBe(6);
+    expect(state.clears).toBe(15);
+    expect(state.gate.period).toBeLessThan(initialPeriod);
+    expect(state.gate.band).toBeLessThan(initialBand);
   });
 
   test('pause excludes time and input; resume continues cleanly', () => {

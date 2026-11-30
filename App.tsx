@@ -98,10 +98,10 @@ export default function App() {
   const [returnToPauseOnSettingsClose, setReturnToPauseOnSettingsClose] = useState(false);
   const [cancelToken, setCancelToken] = useState(0);
   const [previousBestAtRunStart, setPreviousBestAtRunStart] = useState(0);
+  const previousBestAtRunStartRef = useRef(0);
   const [toastText, setToastText] = useState<string | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const [lbMode, setLbMode] = useState<Mode>('normal');
   const [lbLoading, setLbLoading] = useState(false);
   const [lbError, setLbError] = useState<string | null>(null);
   const [lbEntries, setLbEntries] = useState<readonly LeaderboardEntry[]>([]);
@@ -256,6 +256,8 @@ export default function App() {
         persistedRef.current = loaded.data;
         setPersisted(loaded.data);
         sound.setEnabled(loaded.data.settings.sound);
+        sound.setMusicEnabled(loaded.data.settings.music);
+        sound.setMusicContext('home');
         haptics.setEnabled(loaded.data.settings.haptics);
         setGameState((prev) =>
           prev.status === 'home' ? { ...prev, mode: loaded.data.settings.mode } : prev,
@@ -277,8 +279,21 @@ export default function App() {
 
   useEffect(() => {
     services.sound.setEnabled(persisted.settings.sound);
+    services.sound.setMusicEnabled(persisted.settings.music);
     services.haptics.setEnabled(persisted.settings.haptics);
-  }, [services, persisted.settings.sound, persisted.settings.haptics]);
+  }, [services, persisted.settings.sound, persisted.settings.music, persisted.settings.haptics]);
+
+  useEffect(() => {
+    const ctx =
+      gameState.status === 'playing' || gameState.status === 'tutorial'
+        ? 'playing'
+        : gameState.status === 'paused'
+          ? 'paused'
+          : gameState.status === 'over' || gameState.status === 'lessonDone'
+            ? 'over'
+            : 'home';
+    services.sound.setMusicContext(ctx);
+  }, [services, gameState.status]);
 
   const bumpCancelToken = useCallback(() => {
     setCancelToken((n) => n + 1);
@@ -307,7 +322,7 @@ export default function App() {
         data = services.storage.clearPendingSubmission(data, submission.mode);
         persistData(data);
         if (showResultMessage) {
-          setResultsSyncText(`Posted to Global ${submission.mode} standings.`);
+          setResultsSyncText('Posted to Global standings.');
         }
       } else {
         persistData(data);
@@ -328,6 +343,7 @@ export default function App() {
       for (const ev of events) {
         switch (ev.type) {
           case 'runStarted': {
+            previousBestAtRunStartRef.current = currentPersisted.records.best[ev.mode];
             setPreviousBestAtRunStart(currentPersisted.records.best[ev.mode]);
             setResultsSyncText(null);
             currentPersisted = storage.recordRunStarted(currentPersisted, ev.isRetry);
@@ -340,6 +356,7 @@ export default function App() {
               elapsed: 0,
             });
             shouldPersist = true;
+            sound.unlockFromGesture();
             sound.play('start');
             break;
           }
@@ -353,7 +370,7 @@ export default function App() {
             break;
           }
           case 'gateCleared': {
-            sound.play(ev.perfect ? 'perfect' : 'clear');
+            sound.play(ev.perfect ? 'perfect' : 'clear', { combo: ev.combo });
             haptics.trigger(ev.perfect ? 'perfect' : 'clear');
             const nextParticles = spawnBurstParticles(
               particlesRef.current,
@@ -411,6 +428,11 @@ export default function App() {
             }
             bumpCancelToken();
 
+            if (ev.reason === 'out_of_lives') {
+              const beatPreviousBest = ev.score > previousBestAtRunStartRef.current;
+              sound.play(beatPreviousBest && ev.score > 0 ? 'newBest' : 'gameOver');
+            }
+
             if (ev.score > 0) {
               const showStatus = ev.reason === 'out_of_lives';
               if (!currentPersisted.profile.leaderboardOptIn) {
@@ -446,6 +468,13 @@ export default function App() {
             sound.play('clear');
             haptics.trigger('tutorialStep');
             bumpCancelToken();
+            if (ev.done && !currentPersisted.profile.tutorialCompleted) {
+              currentPersisted = {
+                ...currentPersisted,
+                profile: { ...currentPersisted.profile, tutorialCompleted: true },
+              };
+              shouldPersist = true;
+            }
             break;
           }
         }
@@ -523,6 +552,14 @@ export default function App() {
           syncBoardGateOnly(shared, result.state);
         }
 
+        if (
+          result.state.status === 'playing' &&
+          result.state.gate.timer > 0 &&
+          result.state.gate.timer / Math.max(0.001, result.state.gate.period) < 0.25
+        ) {
+          services.sound.play('tickUrgent');
+        }
+
         if (result.events.length > 0) {
           handleEngineEvents(result.events, result.state);
         }
@@ -564,6 +601,7 @@ export default function App() {
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextAppState) => {
+      services.sound.setAppActive(nextAppState === 'active');
       if (nextAppState !== 'active') {
         const s = gameStateRef.current;
         if (s.status === 'playing' || s.status === 'tutorial') {
@@ -645,29 +683,39 @@ export default function App() {
   );
 
   const startTutorial = useCallback(() => {
+    services.sound.unlockFromGesture();
+    services.sound.play('start');
     setOverlay('none');
     setReturnToPauseOnSettingsClose(false);
     particlesRef.current = [];
     setParticles([]);
     bumpCancelToken();
     dispatch({ type: 'startTutorial' });
-  }, [bumpCancelToken, dispatch]);
+  }, [services, bumpCancelToken, dispatch]);
 
-  const handleSelectMode = useCallback(
-    (mode: Mode) => {
-      services.haptics.trigger('button');
-      const next: PersistedData = {
+  const handlePlayPress = useCallback(() => {
+    if (!persistedRef.current.profile.tutorialCompleted) {
+      startTutorial();
+    } else {
+      startNewRun('normal', false);
+    }
+  }, [startTutorial, startNewRun]);
+
+  const handleSkipTutorial = useCallback(() => {
+    if (!persistedRef.current.profile.tutorialCompleted) {
+      persistData({
         ...persistedRef.current,
-        settings: { ...persistedRef.current.settings, mode },
-      };
-      persistData(next);
-      setGameState((prev) => (prev.status === 'home' ? { ...prev, mode } : prev));
-    },
-    [services, persistData],
-  );
+        profile: { ...persistedRef.current.profile, tutorialCompleted: true },
+      });
+    }
+    startNewRun('normal', false);
+  }, [persistData, startNewRun]);
 
   const handleToggleSetting = useCallback(
-    (key: 'sound' | 'haptics' | 'reducedMotion' | 'highContrast' | 'strips', value: boolean) => {
+    (
+      key: 'sound' | 'music' | 'haptics' | 'reducedMotion' | 'highContrast' | 'strips',
+      value: boolean,
+    ) => {
       const next: PersistedData = {
         ...persistedRef.current,
         settings: { ...persistedRef.current.settings, [key]: value },
@@ -676,6 +724,13 @@ export default function App() {
       if (key === 'sound' && value) {
         services.sound.setEnabled(true);
         services.sound.play('align');
+      } else if (key === 'music') {
+        services.sound.setMusicEnabled(value);
+        if (value) {
+          services.sound.unlockFromGesture();
+        }
+      } else {
+        services.sound.play('button');
       }
       if (key === 'haptics' && value) {
         services.haptics.setEnabled(true);
@@ -698,6 +753,8 @@ export default function App() {
 
   const handleSelectTheme = useCallback(
     (theme: ThemeId) => {
+      services.sound.unlockFromGesture();
+      services.sound.play('button');
       services.haptics.trigger('button');
       const next: PersistedData = {
         ...persistedRef.current,
@@ -767,23 +824,10 @@ export default function App() {
     [services, dispatch],
   );
 
-  const handleOpenLeaderboard = useCallback(
-    (initialMode?: Mode) => {
-      const targetMode = initialMode ?? persistedRef.current.settings.mode;
-      setLbMode(targetMode);
-      setOverlay('leaderboard');
-      void loadLeaderboardForMode(targetMode);
-    },
-    [loadLeaderboardForMode],
-  );
-
-  const handleSelectLeaderboardMode = useCallback(
-    (mode: Mode) => {
-      setLbMode(mode);
-      void loadLeaderboardForMode(mode);
-    },
-    [loadLeaderboardForMode],
-  );
+  const handleOpenLeaderboard = useCallback(() => {
+    setOverlay('leaderboard');
+    void loadLeaderboardForMode('normal');
+  }, [loadLeaderboardForMode]);
 
   const handleSaveHandle = useCallback(
     async (nextHandle: string): Promise<{ ok: boolean; error: string | null }> => {
@@ -808,12 +852,12 @@ export default function App() {
 
       if (services.leaderboard.isConfigured() && data.profile.leaderboardOptIn) {
         await flushPendingSubmissions();
-        void loadLeaderboardForMode(lbMode);
+        void loadLeaderboardForMode('normal');
       }
 
       return { ok: true, error: null };
     },
-    [services, lbMode, persistData, flushPendingSubmissions, loadLeaderboardForMode],
+    [services, persistData, flushPendingSubmissions, loadLeaderboardForMode],
   );
 
   const handleCopyLog = useCallback(() => {
@@ -838,7 +882,11 @@ export default function App() {
   }, [services, persistData, showToast]);
 
   const palette = useMemo(() => getPalette(persisted.settings.theme), [persisted.settings.theme]);
-  const activeModeBest = persisted.records.best[gameState.mode];
+  const activeModeBest = Math.max(
+    persisted.records.best.normal,
+    persisted.records.best.expert,
+    persisted.records.best.practice,
+  );
   const isNewBest = gameState.status === 'over' && gameState.score > previousBestAtRunStart;
   const pendingCount = useMemo(
     () =>
@@ -858,17 +906,29 @@ export default function App() {
             <HomeScreen
               palette={palette}
               themeId={persisted.settings.theme}
-              mode={persisted.settings.mode}
               highContrast={persisted.settings.highContrast}
               reducedMotion={persisted.settings.reducedMotion}
               storageError={storageError}
-              onSelectMode={handleSelectMode}
-              onPlay={() => startNewRun(persisted.settings.mode, false)}
+              onPlay={handlePlayPress}
               onOpenTutorial={startTutorial}
-              onOpenThemes={() => setOverlay('themes')}
-              onOpenRecords={() => setOverlay('records')}
-              onOpenLeaderboard={() => handleOpenLeaderboard(persisted.settings.mode)}
+              onOpenThemes={() => {
+                services.sound.unlockFromGesture();
+                services.sound.play('button');
+                setOverlay('themes');
+              }}
+              onOpenRecords={() => {
+                services.sound.unlockFromGesture();
+                services.sound.play('button');
+                setOverlay('records');
+              }}
+              onOpenLeaderboard={() => {
+                services.sound.unlockFromGesture();
+                services.sound.play('button');
+                handleOpenLeaderboard();
+              }}
               onOpenSettings={() => {
+                services.sound.unlockFromGesture();
+                services.sound.play('button');
                 setReturnToPauseOnSettingsClose(false);
                 setOverlay('settings');
               }}
@@ -912,6 +972,7 @@ export default function App() {
               lastFrameMsRef.current = null;
               dispatch({ type: 'resume' });
             }}
+            onSkipTutorial={handleSkipTutorial}
             onOpenSettings={() => {
               setReturnToPauseOnSettingsClose(true);
               setOverlay('settings');
@@ -920,7 +981,7 @@ export default function App() {
               if (gameState.resumeStatus === 'tutorial') {
                 startTutorial();
               } else {
-                startNewRun(gameState.mode, true);
+                startNewRun('normal', true);
               }
             }}
             onGoHome={() => {
@@ -941,8 +1002,8 @@ export default function App() {
             elapsed={gameState.elapsed}
             reducedMotion={persisted.settings.reducedMotion}
             globalSyncText={resultsSyncText}
-            onRetry={() => startNewRun(gameState.mode, true)}
-            onOpenLeaderboard={() => handleOpenLeaderboard(gameState.mode)}
+            onRetry={() => startNewRun('normal', true)}
+            onOpenLeaderboard={handleOpenLeaderboard}
             onGoHome={() => dispatch({ type: 'goHome' })}
           />
 
@@ -950,10 +1011,7 @@ export default function App() {
             visible={gameState.status === 'lessonDone' && overlay === 'none'}
             palette={palette}
             reducedMotion={persisted.settings.reducedMotion}
-            onPlayNormal={() => {
-              handleSelectMode('normal');
-              startNewRun('normal', false);
-            }}
+            onStartRun={() => startNewRun('normal', false)}
             onGoHome={() => dispatch({ type: 'goHome' })}
           />
 
@@ -1007,7 +1065,6 @@ export default function App() {
           <LeaderboardModal
             visible={overlay === 'leaderboard'}
             palette={palette}
-            selectedMode={lbMode}
             handle={persisted.profile.handle}
             currentUid={persisted.firebaseSession?.uid ?? null}
             configured={services.leaderboard.isConfigured()}
@@ -1017,9 +1074,8 @@ export default function App() {
             entries={lbEntries}
             pendingCount={pendingCount}
             reducedMotion={persisted.settings.reducedMotion}
-            onSelectMode={handleSelectLeaderboardMode}
             onSaveHandle={handleSaveHandle}
-            onRefresh={() => void loadLeaderboardForMode(lbMode)}
+            onRefresh={() => void loadLeaderboardForMode('normal')}
             onClose={() => setOverlay('none')}
           />
 

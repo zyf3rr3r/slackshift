@@ -44,9 +44,9 @@ export const TUTORIAL_HINTS: readonly [string, string, string] = [
 ];
 
 export const MODE_HINTS: Record<'normal' | 'expert' | 'practice', string> = {
-  normal: 'Find your rhythm. Three lives, rising challenge.',
-  expert: 'Tighter targets and faster gates from the start.',
-  practice: 'No life limit. Practice at your own pace.',
+  normal: 'Starts calm. Builds speed and tighter gates every clear.',
+  expert: 'Starts calm. Builds speed and tighter gates every clear.',
+  practice: 'Starts calm. Builds speed and tighter gates every clear.',
 };
 
 export function clamp(value: number, min: number, max: number): number {

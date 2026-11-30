@@ -51,6 +51,8 @@ describe('SlackshiftStorage resilience, secure session isolation, and accounting
     expect(res.recoveredFromCorruption).toBe(true);
     expect(res.error).not.toBeNull();
     expect(res.data.settings.theme).toBe('workshop');
+    expect(res.data.settings.sound).toBe(true);
+    expect(res.data.settings.music).toBe(true);
     expect(res.data.settings.reducedMotion).toBe(true);
     expect(res.data.records.runs).toBe(0);
 
@@ -167,15 +169,18 @@ describe('SlackshiftStorage resilience, secure session isolation, and accounting
     expect(data.records.best.practice).toBe(0);
     expect(data.records.longestRunSeconds).toBe(210);
 
-    expect(formatPlaytestLog(data.records)).toContain('normal best 1799');
-    expect(formatPlaytestLog(data.records)).toContain('expert best 520');
+    expect(formatPlaytestLog(data.records)).toContain('best 1799');
 
-    // Reset clears records only and keeps preferences intact
-    const reset = repo.resetRecordsOnly(data);
+    // Reset clears records only and keeps preferences & tutorial completion intact
+    const reset = repo.resetRecordsOnly({
+      ...data,
+      profile: { ...data.profile, tutorialCompleted: true },
+    });
     expect(reset.records.runs).toBe(0);
     expect(reset.records.best.normal).toBe(0);
     expect(reset.settings.theme).toBe('titanium');
     expect(reset.settings.highContrast).toBe(true);
+    expect(reset.profile.tutorialCompleted).toBe(true);
   });
 
   test('crash checkpoint is folded once on reload and cleared', async () => {
@@ -252,11 +257,15 @@ describe('SlackshiftStorage resilience, secure session isolation, and accounting
     expect(loaded.data.schemaVersion).toBe(2);
     expect(loaded.data.settings.theme).toBe('crystal');
     expect(loaded.data.records.best.expert).toBe(890);
-    expect(loaded.data.profile).toEqual({ handle: '', leaderboardOptIn: true });
+    expect(loaded.data.profile).toEqual({
+      handle: '',
+      leaderboardOptIn: true,
+      tutorialCompleted: true,
+    });
 
     let data = {
       ...loaded.data,
-      profile: { handle: 'Zel', leaderboardOptIn: true },
+      profile: { handle: 'Zel', leaderboardOptIn: true, tutorialCompleted: true },
     };
     data = repo.queuePendingSubmission(data, {
       mode: 'expert',

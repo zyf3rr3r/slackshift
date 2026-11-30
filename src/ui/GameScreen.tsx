@@ -73,20 +73,16 @@ export const GameScreen: React.FC<GameScreenProps> = memo(function GameScreen({
     }, [isTutorial, palette.warn, palette.accent, shared.timerFraction]);
 
     const displayBest = Math.max(state.score, bestScore);
-    const modeHeading = isTutorial ? 'LESSON' : state.mode.toUpperCase();
-    const rightLabel = isTutorial || state.mode === 'practice' ? 'CLEARS' : 'LIVES';
+    const modeHeading = isTutorial ? 'LESSON' : 'SCORE';
+    const rightLabel = isTutorial ? 'PROGRESS' : 'LIVES';
 
     const livesDisplay = isTutorial
       ? `${state.tutorialStep}/3`
-      : state.mode === 'practice'
-        ? String(state.clears)
-        : `${'●'.repeat(Math.max(0, state.lives))}${'○'.repeat(Math.max(0, 3 - state.lives))}`;
+      : `${'●'.repeat(Math.max(0, state.lives))}${'○'.repeat(Math.max(0, 3 - state.lives))}`;
 
     const livesA11y = isTutorial
       ? `Lesson progress ${state.tutorialStep} of 3`
-      : state.mode === 'practice'
-        ? `${state.clears} clears`
-        : `${state.lives} of 3 lives remaining`;
+      : `${state.lives} of 3 lives remaining`;
 
     const gateLabel = isTutorial
       ? `Lesson ${Math.min(3, state.tutorialStep + 1)}`
@@ -169,7 +165,7 @@ export const GameScreen: React.FC<GameScreenProps> = memo(function GameScreen({
                 style={[
                   TYPE.hudValue,
                   styles.tabular,
-                  !isTutorial && state.mode !== 'practice' && styles.livesDots,
+                  !isTutorial && styles.livesDots,
                   { color: palette.ink },
                 ]}
               >

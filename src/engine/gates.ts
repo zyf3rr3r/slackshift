@@ -3,17 +3,17 @@ import { nextRandom, nextRandomRange } from './rng';
 import { movePair } from './transfers';
 import type { AlignmentFlags, Gate, LaneIndex, Mode, RopeLengths } from './types';
 
-export function computeDifficulty(mode: Mode, clears: number): number {
+export function computeDifficulty(_mode: Mode, clears: number): number {
   const safeClears = Math.max(0, Math.floor(clears));
-  return (mode === 'expert' ? 3 : 0) + Math.min(12, Math.floor(safeClears / 3));
+  return Math.min(18, safeClears * 0.45);
 }
 
 export function computeBand(difficulty: number): number {
-  return Math.max(6, 21 - difficulty * 1.05);
+  return Math.max(6, 23 - difficulty * 0.95);
 }
 
 export function computePeriod(difficulty: number): number {
-  return Math.max(1.75, 4.35 - difficulty * 0.18);
+  return Math.max(1.75, 5.4 - difficulty * 0.205);
 }
 
 export function computeAligned(
@@ -51,7 +51,7 @@ export function generateGate(input: GenerateGateInput): GenerateGateOutput {
   const d = computeDifficulty(input.mode, input.clears);
   let target: RopeLengths = [ROPE_INITIAL[0], ROPE_INITIAL[1], ROPE_INITIAL[2]];
   let seed = input.seed >>> 0;
-  const steps = 2 + Math.floor(d / 2);
+  const steps = 2 + Math.floor(d / 3);
 
   for (let step = 0; step < steps; step++) {
     const laneDraw = nextRandom(seed);

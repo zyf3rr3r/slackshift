@@ -14,6 +14,7 @@ export const STORAGE_SCHEMA_VERSION = 2;
 export interface UserSettings {
   readonly theme: ThemeId;
   readonly sound: boolean;
+  readonly music: boolean;
   readonly haptics: boolean;
   readonly reducedMotion: boolean;
   readonly highContrast: boolean;
@@ -24,6 +25,7 @@ export interface UserSettings {
 export interface PlayerProfile {
   readonly handle: string;
   readonly leaderboardOptIn: boolean;
+  readonly tutorialCompleted: boolean;
 }
 
 export interface CachedLeaderboard {
@@ -127,6 +129,7 @@ export function createDefaultSettings(osReducedMotion: boolean = false): UserSet
   return {
     theme: 'workshop',
     sound: true,
+    music: true,
     haptics: true,
     reducedMotion: osReducedMotion,
     highContrast: false,
@@ -155,6 +158,7 @@ export function createDefaultProfile(): PlayerProfile {
   return {
     handle: '',
     leaderboardOptIn: true,
+    tutorialCompleted: false,
   };
 }
 
@@ -377,6 +381,7 @@ export function validatePersistedData(
   const settings: UserSettings = {
     theme: isThemeId(rawSettings?.theme) ? rawSettings.theme : defaults.settings.theme,
     sound: safeBoolean(rawSettings?.sound, defaults.settings.sound),
+    music: safeBoolean(rawSettings?.music, defaults.settings.music),
     haptics: safeBoolean(rawSettings?.haptics, defaults.settings.haptics),
     reducedMotion: safeBoolean(rawSettings?.reducedMotion, defaults.settings.reducedMotion),
     highContrast: safeBoolean(rawSettings?.highContrast, defaults.settings.highContrast),
@@ -428,6 +433,7 @@ export function validatePersistedData(
   const profile: PlayerProfile = {
     handle: typeof rawProfile?.handle === 'string' ? rawProfile.handle.trim().slice(0, 16) : '',
     leaderboardOptIn: safeBoolean(rawProfile?.leaderboardOptIn, true),
+    tutorialCompleted: safeBoolean(rawProfile?.tutorialCompleted, records.runs > 0),
   };
 
   const firebaseSession = validateFirebaseSession(obj.firebaseSession);
@@ -468,12 +474,12 @@ export function validatePersistedData(
 }
 
 export function formatPlaytestLog(records: LocalRecords): string {
+  const bestScore = Math.max(records.best.normal, records.best.expert, records.best.practice);
   return (
     `SLACKSHIFT Native — ${formatDuration(records.activeSeconds)} active, ` +
     `${records.runs} runs, ${records.retries} retries, ` +
     `${records.clears} clears, ${records.misses} misses, ` +
-    `normal best ${records.best.normal}, expert best ${records.best.expert}, ` +
-    `practice best ${records.best.practice}`
+    `best ${bestScore}`
   );
 }
 
