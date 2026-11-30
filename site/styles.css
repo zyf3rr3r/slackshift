@@ -99,10 +99,12 @@ html[data-theme='crystal'] {
 
 html {
   scroll-behavior: smooth;
+  max-width: 100%;
 }
 
 body {
   margin: 0;
+  max-width: 100%;
   background-color: var(--bg);
   color: var(--ink);
   font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
@@ -111,8 +113,24 @@ body {
   transition: background-color 220ms ease, color 220ms ease;
 }
 
-main {
-  overflow-x: clip;
+.container,
+.hero-grid > *,
+.section-grid > *,
+.install-grid > *,
+.hero-copy,
+.workbench-shell,
+.download-card,
+.mode-card,
+.material-card,
+.ledger-card,
+.release-detail-card,
+.install-steps li,
+.install-steps li > div,
+.ledger-row,
+.release-dl > div,
+.release-dl dd {
+  min-width: 0;
+  max-width: 100%;
 }
 
 a {
@@ -197,12 +215,21 @@ a {
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--muted);
-  padding: 10px 4px;
-  transition: color 150ms ease;
+  padding: 10px 6px;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: color 150ms ease, opacity 120ms ease;
 }
 
 .site-nav a:hover {
   color: var(--ink);
+}
+
+.site-nav a:active {
+  opacity: 0.78;
 }
 
 .theme-switcher {
@@ -221,6 +248,11 @@ a {
   place-items: center;
   cursor: pointer;
   padding: 0;
+  transition: transform 120ms ease;
+}
+
+.swatch-btn:active {
+  transform: translateY(1px);
 }
 
 .swatch-btn[aria-pressed='true'] {
@@ -239,6 +271,7 @@ a {
 /* Hero (Always starts visible at opacity: 1) */
 .hero {
   padding: 52px 0 44px;
+  scroll-margin-top: 80px;
 }
 
 .hero-grid {
@@ -293,6 +326,8 @@ a {
   font-family: 'IBM Plex Mono', ui-monospace, monospace;
   font-size: 0.8125rem;
   color: var(--muted);
+  overflow-wrap: anywhere;
+  max-width: 100%;
 }
 
 .download-actions {
@@ -349,9 +384,25 @@ a {
 
 .download-sha {
   margin: 0;
+  padding: 10px 12px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 10px;
   font-family: 'IBM Plex Mono', ui-monospace, monospace;
   font-size: 0.75rem;
+  line-height: 1.5;
   color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  max-width: 100%;
+}
+
+.download-sha span {
+  display: block;
+  margin-top: 2px;
+  color: var(--ink);
+  font-weight: 500;
+  overflow-wrap: anywhere;
   word-break: break-all;
 }
 
@@ -419,7 +470,10 @@ a {
 #rope-demo-canvas {
   display: block;
   width: 100%;
+  max-width: 520px;
+  aspect-ratio: 420 / 300;
   height: auto;
+  margin: 0 auto;
   cursor: grab;
 }
 
@@ -437,11 +491,12 @@ a {
   background: var(--soft);
   border: 1px solid var(--line);
   border-radius: 12px;
-  padding: 8px 10px;
+  padding: 10px;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
 }
 
 .lane-id {
@@ -449,7 +504,10 @@ a {
   font-weight: 600;
   color: var(--muted);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
   white-space: nowrap;
 }
 
@@ -461,12 +519,14 @@ a {
 }
 
 .stepper-group {
-  display: flex;
-  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
 }
 
 .step-btn {
-  width: 44px;
+  width: 100%;
+  min-width: 44px;
   height: 44px;
   border-radius: 10px;
   border: 1px solid var(--line);
@@ -475,12 +535,18 @@ a {
   font-size: 1.125rem;
   font-weight: 700;
   cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.step-btn:active {
+  transform: translateY(1px);
 }
 
 /* Sections & Bidirectional Scroll-Fade */
 .section {
   padding: 64px 0;
   border-top: 1px solid var(--line);
+  scroll-margin-top: 80px;
 }
 
 [data-scroll-fade] {
@@ -500,8 +566,14 @@ a {
     transition: none !important;
   }
   .btn,
+  .swatch-btn,
+  .step-btn,
+  .material-card,
+  .site-nav a,
+  .footer-links a,
   body {
     transition: none !important;
+    transform: none !important;
   }
 }
 
@@ -630,6 +702,7 @@ a {
 .release-dl dt {
   font-size: 0.875rem;
   color: var(--muted);
+  flex-shrink: 0;
 }
 
 .ledger-row dd,
@@ -640,9 +713,17 @@ a {
   font-weight: 600;
   color: var(--ink);
   text-align: right;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.release-dl a {
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .sha-value {
+  overflow-wrap: anywhere;
   word-break: break-all;
 }
 
@@ -665,6 +746,11 @@ a {
   flex-direction: column;
   gap: 12px;
   font-family: inherit;
+  transition: transform 120ms ease;
+}
+
+.material-card:active {
+  transform: translateY(1px);
 }
 
 .material-card[aria-pressed='true'] {
@@ -787,37 +873,98 @@ a {
   font-weight: 600;
   color: var(--ink);
   text-decoration: none;
-  padding: 10px 4px;
+  padding: 10px 6px;
+  min-width: 44px;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 120ms ease;
 }
 
 .footer-links a:hover {
   text-decoration: underline;
 }
 
+.footer-links a:active {
+  opacity: 0.78;
+}
+
 /* Responsive Breakpoints */
-@media (max-width: 960px) {
+@media (max-width: 1020px) {
   .hero-grid,
   .section-grid,
   .install-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 28px;
   }
 
   .materials-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
 
+@media (max-width: 760px) {
   .modes-stack {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
-@media (max-width: 640px) {
+@media (max-width: 680px) {
+  .site-header {
+    position: static;
+  }
+
+  .hero,
+  .section {
+    scroll-margin-top: 16px;
+  }
+
+  .container {
+    padding: 0 16px;
+  }
+
+  .header-inner {
+    flex-wrap: wrap;
+    row-gap: 0;
+    column-gap: 10px;
+    min-height: 0;
+    padding-top: 8px;
+    padding-bottom: 0;
+  }
+
+  .wordmark {
+    order: 1;
+    padding: 6px 0;
+  }
+
+  .theme-switcher {
+    order: 2;
+    gap: 4px;
+  }
+
   .site-nav {
-    display: none;
+    order: 3;
+    flex: 1 0 100%;
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 6px;
+    padding: 2px 0;
+    border-top: 1px solid var(--line);
   }
 
   .hero {
-    padding: 32px 0 36px;
+    padding: 28px 0 32px;
+  }
+
+  .hero-title {
+    font-size: clamp(2.1rem, 8.2vw, 3.2rem);
+  }
+
+  .hero-lead {
+    font-size: 0.96875rem;
+    margin-bottom: 20px;
   }
 
   .workbench-header {
@@ -826,26 +973,110 @@ a {
   }
 
   .section {
-    padding: 44px 0;
+    padding: 40px 0;
   }
 
-  .lane-controls {
-    grid-template-columns: 1fr;
+  .section-heading {
+    font-size: clamp(1.65rem, 6vw, 2.25rem);
   }
 
-  .materials-grid {
-    grid-template-columns: 1fr;
+  .download-card,
+  .workbench-shell,
+  .ledger-card,
+  .release-detail-card {
+    padding: 16px;
+    border-radius: 16px;
+  }
+
+  .install-steps li {
+    padding: 14px;
+    gap: 12px;
+  }
+
+  .specs-strip {
+    padding: 12px 14px;
+    gap: 8px 16px;
+    font-size: 0.8125rem;
   }
 
   .ledger-row,
   .release-dl > div {
     flex-direction: column;
     align-items: flex-start;
-    gap: 2px;
+    gap: 4px;
   }
 
   .ledger-row dd,
   .release-dl dd {
+    width: 100%;
     text-align: left;
+  }
+}
+
+@media (max-width: 520px) {
+  .download-actions {
+    flex-direction: column;
+  }
+
+  .download-actions .btn {
+    width: 100%;
+    white-space: normal;
+    text-align: center;
+  }
+
+  .lane-controls {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lane-control-item {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+  }
+
+  .lane-id {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+  }
+
+  .stepper-group {
+    display: flex;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+
+  .step-btn {
+    width: 44px;
+  }
+}
+
+@media (max-width: 380px) {
+  .container {
+    padding: 0 14px;
+  }
+
+  .wordmark {
+    font-size: 1.25rem;
+  }
+
+  .header-inner {
+    column-gap: 6px;
+  }
+
+  .theme-switcher {
+    gap: 2px;
+  }
+
+  .material-card {
+    padding: 12px;
+    min-height: 100px;
+  }
+}
+
+@media (max-width: 340px) {
+  .materials-grid {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
