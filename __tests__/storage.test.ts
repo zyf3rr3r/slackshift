@@ -4,6 +4,7 @@ import {
   SlackshiftStorage,
   createDefaultPersistedData,
   formatPlaytestLog,
+  getAvailableRevives,
   type KeyValueStore,
   type SecureStoreAdapter,
 } from '../src/services/storage';
@@ -261,12 +262,38 @@ describe('SlackshiftStorage resilience, secure session isolation, and accounting
       handle: '',
       leaderboardOptIn: true,
       tutorialCompleted: true,
+      globalPromptAnswered: false,
+      inviteCode: '',
+      redeemedInviteCode: '',
+      verifiedReferralsCount: 0,
+      revivesConsumed: 0,
     });
 
     let data = {
       ...loaded.data,
-      profile: { handle: 'Zel', leaderboardOptIn: true, tutorialCompleted: true },
+      profile: {
+        ...loaded.data.profile,
+        handle: 'Zel',
+        leaderboardOptIn: true,
+        tutorialCompleted: true,
+        globalPromptAnswered: true,
+        verifiedReferralsCount: 2,
+        redeemedInviteCode: 'SLK7K4',
+        revivesConsumed: 1,
+      },
     };
+    expect(getAvailableRevives(data.profile)).toBe(2);
+
+    data = repo.recordRevivedRunDelta(data, {
+      mode: 'normal',
+      score: 940,
+      extraClears: 5,
+      extraMisses: 1,
+      extraElapsed: 18,
+    });
+    expect(data.records.best.normal).toBe(940);
+    expect(data.records.clears).toBe(45);
+    expect(data.records.runs).toBe(4);
     data = repo.queuePendingSubmission(data, {
       mode: 'expert',
       handle: 'Zel',
@@ -293,6 +320,7 @@ describe('SlackshiftStorage resilience, secure session isolation, and accounting
     expect(reset.records.best.expert).toBe(0);
     expect(reset.pendingSubmissions.expert).toBeNull();
     expect(reset.profile.handle).toBe('Zel');
+    expect(reset.profile.verifiedReferralsCount).toBe(2);
     expect(reset.settings.theme).toBe('crystal');
   });
 });

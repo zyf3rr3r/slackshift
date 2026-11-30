@@ -37,6 +37,8 @@ export interface InteractiveBoardProps {
   readonly onRopeTickAudio: () => void;
   readonly onLaneAligned: (lane: LaneIndex, lengths: RopeLengths) => void;
   readonly onCommitLengths: (lengths: RopeLengths) => void;
+  readonly onClampedBlocked?: (lane: LaneIndex) => void;
+  readonly onTutorialProgress?: (lengths: RopeLengths) => void;
 }
 
 export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function InteractiveBoard({
@@ -54,6 +56,8 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
   onRopeTickAudio,
   onLaneAligned,
   onCommitLengths,
+  onClampedBlocked,
+  onTutorialProgress,
 }) {
     const [size, setSize] = useState({ width: 320, height: 450 });
 
@@ -62,7 +66,6 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
       [size.width, size.height],
     );
 
-    // Viewport scalars on UI thread for zero-bridge gesture hit-testing
     const vpContainerW = useSharedValue(viewport.containerWidth);
     const vpContainerH = useSharedValue(viewport.containerHeight);
     const vpScale = useSharedValue(viewport.scale);
@@ -71,8 +74,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
     const vpOffsetX = useSharedValue(viewport.offsetX);
     const vpOffsetY = useSharedValue(viewport.offsetY);
 
-    // Active pointer drag state strictly on UI thread
-    // dragKind: 0 = none, 1 = bob, 2 = pair
+    // Active pointer drag state strictly on UI thread (0=none, 1=bob, 2=pair)
     const dragKind = useSharedValue(0);
     const dragLane = useSharedValue(0);
     const dragPair = useSharedValue(0);
@@ -80,6 +82,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
     const dragStartX = useSharedValue(0);
     const dragLastX = useSharedValue(0);
     const lastAudioMs = useSharedValue(0);
+    const lastTutorialSyncMs = useSharedValue(0);
 
     useEffect(() => {
       vpContainerW.value = viewport.containerWidth;
@@ -148,7 +151,8 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
             };
             const p = screenToLogical(e.x, e.y, vp);
             const current: RopeLengths = [shared.len0.value, shared.len1.value, shared.len2.value];
-            const hit = hitTestBoard(p.x, p.y, current, shared.stripsEnabled.value === 1);
+            const showStrips = shared.stripsEnabled.value === 1 || shared.tutorialStep.value >= 0;
+            const hit = hitTestBoard(p.x, p.y, current, showStrips);
             if (hit.kind === 'pair') {
               dragKind.value = 2;
               dragPair.value = hit.pairIndex;
@@ -158,6 +162,12 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
               shared.activeLane.value = -1;
               shared.pairDragOffset.value = 0;
             } else {
+              if (shared.clampedLane.value === hit.lane && shared.tutorialStep.value < 0) {
+                if (onClampedBlocked) {
+                  scheduleOnRN(onClampedBlocked, hit.lane);
+                }
+                return;
+              }
               dragKind.value = 1;
               dragLane.value = hit.lane;
               dragOffset.value = hit.offset;
@@ -237,6 +247,15 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
               } else if (nextAligned[2] && !prev2) {
                 scheduleOnRN(onLaneAligned, 2, next);
               }
+
+              if (
+                onTutorialProgress &&
+                shared.tutorialStep.value >= 0 &&
+                now - lastTutorialSyncMs.value >= 50
+              ) {
+                lastTutorialSyncMs.value = now;
+                scheduleOnRN(onTutorialProgress, next);
+              }
             }
           })
           .onFinalize(() => {
@@ -264,6 +283,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
         dragStartX,
         dragLastX,
         lastAudioMs,
+        lastTutorialSyncMs,
         vpContainerW,
         vpContainerH,
         vpScale,
@@ -274,6 +294,8 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
         onRopeTickAudio,
         onLaneAligned,
         onCommitLengths,
+        onClampedBlocked,
+        onTutorialProgress,
       ],
     );
 
@@ -299,7 +321,7 @@ export const InteractiveBoard: React.FC<InteractiveBoardProps> = memo(function I
               themeId={themeId}
               highContrast={highContrast}
               reducedMotion={reducedMotion}
-              stripsEnabled={stripsEnabled}
+              stripsEnabled={stripsEnabled || isTutorial}
               isTutorial={isTutorial}
               flash={flash}
               particles={particles}

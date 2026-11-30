@@ -29,17 +29,17 @@ service cloud.firestore {
         && data.clears <= 2000
         && data.score >= 10
         && data.misses >= 0
-        && ((expectedMode == 'practice' && data.misses <= 2000) || (expectedMode != 'practice' && data.misses <= 3))
+        && ((expectedMode == 'practice' && data.misses <= 2000) || (expectedMode != 'practice' && data.misses <= 4 + int(data.clears / 2)))
         && totalAttempts > 0
         && data.accuracy >= 0
         && data.accuracy <= 100
         && data.accuracy <= expectedAcc + 1.0
         && data.accuracy >= expectedAcc - 1.0
-        && data.elapsedSeconds >= totalAttempts * 1.7
+        && data.elapsedSeconds >= (data.clears * 0.4 + data.misses * 1.7)
         && data.elapsedSeconds <= 14400
         && (
-          (data.clears < 10 && data.score <= data.clears * 20 + (data.clears * (data.clears - 1)) / 2)
-          || (data.clears >= 10 && data.score <= data.clears * 30 - 55)
+          (data.clears <= 4 && data.score <= data.clears * 40)
+          || (data.clears > 4 && data.score <= data.clears * 155)
         )
         && data.updatedAt is timestamp
         && data.updatedAt == request.time;
@@ -87,6 +87,39 @@ service cloud.firestore {
       allow list: if request.query.limit <= 50;
       allow create, update: if allowWrite('practice', uid);
       allow delete: if false;
+    }
+
+    match /invite_codes/{code} {
+      allow get: if request.auth != null;
+      allow list: if false;
+      allow create: if request.auth != null
+        && code.matches('^[A-Z2-9]{6}$')
+        && request.resource.data.keys().hasOnly(['inviterUid', 'createdAt'])
+        && request.resource.data.inviterUid == request.auth.uid
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /referral_claims/{inviteeUid} {
+      allow get: if request.auth != null
+        && (request.auth.uid == inviteeUid || resource.data.inviterUid == request.auth.uid);
+      allow list: if request.auth != null
+        && resource.data.inviterUid == request.auth.uid
+        && request.query.limit <= 20;
+      allow create: if request.auth != null
+        && request.auth.uid == inviteeUid
+        && request.resource.data.keys().hasOnly(['inviterUid', 'inviteeUid', 'code', 'clearsProof', 'createdAt'])
+        && request.resource.data.inviteeUid == request.auth.uid
+        && request.resource.data.inviterUid is string
+        && request.resource.data.inviterUid != request.auth.uid
+        && request.resource.data.code is string
+        && request.resource.data.code.matches('^[A-Z2-9]{6}$')
+        && exists(/databases/$(database)/documents/invite_codes/$(request.resource.data.code))
+        && get(/databases/$(database)/documents/invite_codes/$(request.resource.data.code)).data.inviterUid == request.resource.data.inviterUid
+        && request.resource.data.clearsProof is int
+        && request.resource.data.clearsProof >= 2
+        && request.resource.data.createdAt == request.time;
+      allow update, delete: if false;
     }
 
     match /{document=**} {

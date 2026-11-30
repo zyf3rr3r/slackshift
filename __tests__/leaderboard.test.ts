@@ -27,10 +27,10 @@ describe('Leaderboard handle validation, score bounds, & configuration', () => {
     expect(isLeaderboardConfigured({ projectId: 'slackshift', apiKey: 'AIza123' })).toBe(true);
   });
 
-  test('isValidScoreSubmission enforces engine physics and combo score ceilings', () => {
-    expect(maxPossibleScoreForClears(1)).toBe(20);
-    expect(maxPossibleScoreForClears(10)).toBe(245);
-    expect(maxPossibleScoreForClears(11)).toBe(275);
+  test('isValidScoreSubmission enforces engine physics and twist score ceilings', () => {
+    expect(maxPossibleScoreForClears(1)).toBe(40);
+    expect(maxPossibleScoreForClears(4)).toBe(160);
+    expect(maxPossibleScoreForClears(10)).toBe(1550);
 
     expect(
       isValidScoreSubmission({
@@ -43,7 +43,7 @@ describe('Leaderboard handle validation, score bounds, & configuration', () => {
       }),
     ).toBe(true);
 
-    // Too fast for physical gate periods
+    // Too fast for even 0.4s lock-in clears + 1.7s misses
     expect(
       isValidScoreSubmission({
         mode: 'normal',
@@ -51,18 +51,18 @@ describe('Leaderboard handle validation, score bounds, & configuration', () => {
         clears: 1,
         misses: 0,
         accuracy: 100,
-        elapsedSeconds: 0.5,
+        elapsedSeconds: 0.2,
       }),
     ).toBe(false);
 
-    // Excess misses in normal mode
+    // Excess misses exceeding base lives + revive + golden restores
     expect(
       isValidScoreSubmission({
         mode: 'normal',
         score: 100,
-        clears: 5,
-        misses: 4,
-        accuracy: 56,
+        clears: 2,
+        misses: 6,
+        accuracy: 25,
         elapsedSeconds: 20,
       }),
     ).toBe(false);

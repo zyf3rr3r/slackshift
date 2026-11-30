@@ -623,10 +623,46 @@
     }
   }
 
+  function setupInviteReferralBanner() {
+    const params = new URLSearchParams(window.location.search);
+    const rawRef = (params.get('ref') || '').trim().toUpperCase();
+    if (!/^[A-Z2-9]{6}$/.test(rawRef)) {
+      return;
+    }
+
+    const banner = document.getElementById('invite-ref-banner');
+    const codeSpan = document.getElementById('invite-ref-code');
+    const copyBtn = document.getElementById('copy-ref-btn');
+    if (!banner || !codeSpan) {
+      return;
+    }
+
+    codeSpan.textContent = rawRef;
+    banner.classList.remove('hidden');
+
+    if (copyBtn) {
+      copyBtn.addEventListener('click', () => {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          navigator.clipboard
+            .writeText(rawRef)
+            .then(() => {
+              copyBtn.textContent = 'Copied';
+            })
+            .catch(() => {
+              copyBtn.textContent = rawRef;
+            });
+        } else {
+          copyBtn.textContent = rawRef;
+        }
+      });
+    }
+  }
+
   function init() {
     setupThemeControls();
     setupCanvasDemo();
     setupBidirectionalScrollFade();
+    setupInviteReferralBanner();
 
     const retryBtn = document.getElementById('retry-release-btn');
     if (retryBtn) {

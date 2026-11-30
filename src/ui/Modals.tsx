@@ -1,7 +1,7 @@
-import React from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { formatDuration, type Mode } from '../engine';
-import type { LocalRecords, UserSettings } from '../services';
+import { validateHandle, type LocalRecords, type UserSettings } from '../services';
 import {
   RADII,
   THEME_LIST,
@@ -103,13 +103,26 @@ export interface ResultsModalProps {
   readonly elapsed: number;
   readonly reducedMotion: boolean;
   readonly globalSyncText?: string | null;
+  readonly showGlobalNamePrompt?: boolean;
+  readonly onSaveNameAndRecordGlobal?: (
+    handle: string,
+  ) => Promise<{ ok: boolean; error: string | null }>;
+  readonly onKeepLocalOnly?: () => void;
+  readonly canRevive?: boolean;
+  readonly availableRevives?: number;
+  readonly inviteCode?: string;
+  readonly checkingRevives?: boolean;
+  readonly reviveStatusText?: string | null;
+  readonly configured?: boolean;
+  readonly onReviveWithToken?: () => void;
+  readonly onShareInvite?: () => void;
+  readonly onCheckRevives?: () => void;
   readonly onRetry: () => void;
   readonly onOpenLeaderboard?: () => void;
   readonly onGoHome: () => void;
 }
 
-export const ResultsModal: React.FC<ResultsModalProps> = ({
-  visible,
+const ResultsContent: React.FC<Omit<ResultsModalProps, 'visible'>> = ({
   palette,
   mode,
   score,
@@ -120,13 +133,45 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
   elapsed,
   reducedMotion,
   globalSyncText,
+  showGlobalNamePrompt = false,
+  onSaveNameAndRecordGlobal,
+  onKeepLocalOnly,
+  canRevive = false,
+  availableRevives = 0,
+  inviteCode = '',
+  checkingRevives = false,
+  reviveStatusText,
+  configured = true,
+  onReviveWithToken,
+  onShareInvite,
+  onCheckRevives,
   onRetry,
   onOpenLeaderboard,
   onGoHome,
 }) => {
   const accuracy = Math.round((100 * clears) / Math.max(1, clears + misses));
+  const [draftName, setDraftName] = useState('');
+  const [nameError, setNameError] = useState<string | null>(null);
+  const [savingName, setSavingName] = useState(false);
+
+  const handleSubmitGlobalName = async () => {
+    if (!onSaveNameAndRecordGlobal) return;
+    const check = validateHandle(draftName);
+    if (!check.ok) {
+      setNameError(check.error);
+      return;
+    }
+    setSavingName(true);
+    setNameError(null);
+    const res = await onSaveNameAndRecordGlobal(check.handle);
+    setSavingName(false);
+    if (!res.ok) {
+      setNameError(res.error ?? 'Could not save name.');
+    }
+  };
+
   return (
-    <ModalShell visible={visible} palette={palette} onRequestClose={onGoHome}>
+    <>
       <Text style={[TYPE.eyebrow, { color: palette.muted }]}>
         {isNewBest ? 'NEW PERSONAL BEST' : 'RUN COMPLETE'}
       </Text>
@@ -145,13 +190,130 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
           {accuracy}%
         </Text>
       </View>
-      {globalSyncText ? (
+
+      {showGlobalNamePrompt && onSaveNameAndRecordGlobal ? (
+        <View
+          testID="results-global-prompt"
+          style={[
+            styles.promptBox,
+            { backgroundColor: palette.soft, borderColor: palette.accent },
+          ]}
+        >
+          <Text style={[TYPE.button, { color: palette.ink }]}>Record on Global Standings?</Text>
+          <Text style={[TYPE.caption, { color: palette.muted }]}>
+            Enter an in-game name once to post this score and auto-record future high scores.
+          </Text>
+          <TextInput
+            testID="results-name-input"
+            value={draftName}
+            onChangeText={(txt) => {
+              setDraftName(txt);
+              if (nameError) setNameError(null);
+            }}
+            placeholder="In-game name (3–16 chars)"
+            placeholderTextColor={palette.muted}
+            maxLength={16}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="done"
+            onSubmitEditing={() => void handleSubmitGlobalName()}
+            accessibilityLabel="In-game name for global standings"
+            style={[
+              styles.promptInput,
+              TYPE.body,
+              {
+                color: palette.ink,
+                backgroundColor: palette.paper,
+                borderColor: palette.line,
+              },
+            ]}
+          />
+          {nameError ? (
+            <Text style={[TYPE.caption, { color: palette.miss }]}>{nameError}</Text>
+          ) : null}
+          <CraftButton
+            testID="results-save-global-btn"
+            label={savingName ? 'Recording...' : 'Save name & record globally'}
+            variant="primary"
+            compact
+            disabled={savingName}
+            palette={palette}
+            reducedMotion={reducedMotion}
+            onPress={() => void handleSubmitGlobalName()}
+          />
+          {onKeepLocalOnly ? (
+            <CraftButton
+              testID="results-local-only-btn"
+              label="Keep local only"
+              variant="quiet"
+              compact
+              disabled={savingName}
+              palette={palette}
+              reducedMotion={reducedMotion}
+              onPress={onKeepLocalOnly}
+            />
+          ) : null}
+        </View>
+      ) : globalSyncText ? (
         <Text style={[TYPE.caption, { color: palette.muted }]}>{globalSyncText}</Text>
       ) : null}
+
+      {canRevive && availableRevives > 0 && onReviveWithToken ? (
+        <CraftButton
+          testID="results-revive-btn"
+          label={`Revive run (+1 Life · ${availableRevives} left)`}
+          variant="primary"
+          palette={palette}
+          reducedMotion={reducedMotion}
+          onPress={onReviveWithToken}
+        />
+      ) : canRevive && configured && onShareInvite && onCheckRevives ? (
+        <View
+          testID="results-invite-revive-card"
+          style={[
+            styles.promptBox,
+            { backgroundColor: palette.soft, borderColor: palette.line },
+          ]}
+        >
+          <Text style={[TYPE.button, { color: palette.ink }]}>
+            Continue with +1 Life{inviteCode ? ` · Code ${inviteCode}` : ''}
+          </Text>
+          <Text style={[TYPE.caption, { color: palette.muted }]}>
+            When a friend installs SLACKSHIFT, clears 2 gates, and claims your code in-app, you
+            both earn +1 Revive.
+          </Text>
+          <View style={styles.actionRow}>
+            <CraftButton
+              testID="results-share-invite-btn"
+              label="Invite friend"
+              compact
+              disabled={checkingRevives}
+              palette={palette}
+              reducedMotion={reducedMotion}
+              onPress={onShareInvite}
+              style={styles.flex1}
+            />
+            <CraftButton
+              testID="results-check-revives-btn"
+              label={checkingRevives ? 'Checking...' : 'Check revives'}
+              compact
+              disabled={checkingRevives}
+              palette={palette}
+              reducedMotion={reducedMotion}
+              onPress={onCheckRevives}
+              style={styles.flex1}
+            />
+          </View>
+          {reviveStatusText ? (
+            <Text style={[TYPE.caption, { color: palette.muted }]}>{reviveStatusText}</Text>
+          ) : null}
+        </View>
+      ) : null}
+
       <CraftButton
         testID="results-retry-btn"
         label="Try again"
-        variant="primary"
+        variant={showGlobalNamePrompt || (canRevive && availableRevives > 0) ? 'secondary' : 'primary'}
         palette={palette}
         reducedMotion={reducedMotion}
         onPress={onRetry}
@@ -172,9 +334,15 @@ export const ResultsModal: React.FC<ResultsModalProps> = ({
         reducedMotion={reducedMotion}
         onPress={onGoHome}
       />
-    </ModalShell>
+    </>
   );
 };
+
+export const ResultsModal: React.FC<ResultsModalProps> = ({ visible, ...rest }) => (
+  <ModalShell visible={visible} palette={rest.palette} onRequestClose={rest.onGoHome}>
+    {visible ? <ResultsContent {...rest} /> : null}
+  </ModalShell>
+);
 
 /* --------------------------- Lesson Complete Modal --------------------------- */
 export interface LessonCompleteModalProps {
@@ -194,10 +362,10 @@ export const LessonCompleteModal: React.FC<LessonCompleteModalProps> = ({
 }) => (
   <ModalShell visible={visible} palette={palette} onRequestClose={onGoHome}>
     <Text style={[TYPE.eyebrow, { color: palette.muted }]}>LESSON COMPLETE</Text>
-    <Text style={[TYPE.modalTitle, { color: palette.ink }]}>Everything is connected.</Text>
+    <Text style={[TYPE.modalTitle, { color: palette.ink }]}>Ready for the run.</Text>
     <Text style={[TYPE.body, { color: palette.muted }]}>
-      Rope never disappears. Gates start slow and build speed with every clear. Three misses end a
-      run.
+      Hold all three green to snap-clear fast for speed bonuses. Watch for Golden, Clamped, and
+      Drifting pulley twists as you climb!
     </Text>
     <CraftButton
       testID="lesson-start-run-btn"
@@ -612,6 +780,19 @@ const styles = StyleSheet.create({
   actionRow: {
     flexDirection: 'row',
     gap: 8,
+  },
+  promptBox: {
+    borderWidth: 1,
+    borderRadius: RADII.md,
+    padding: 12,
+    gap: 8,
+  },
+  promptInput: {
+    minHeight: TOUCH_TARGET_MIN,
+    borderRadius: RADII.sm,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
   },
   flex1: {
     flex: 1,

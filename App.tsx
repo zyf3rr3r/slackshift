@@ -13,7 +13,7 @@ import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
-  clamp,
+  LANE_LABELS,
   computeAligned,
   createInitialState,
   createRuntimeSeed,
@@ -28,9 +28,9 @@ import {
 } from './src/engine';
 import {
   createBoardSharedValues,
-  setBoardTimerFraction,
   spawnBurstParticles,
   stepParticles,
+  syncBoardDynamicFrame,
   syncBoardGateOnly,
   syncBoardPrefs,
   syncBoardSharedFromState,
@@ -38,11 +38,14 @@ import {
 } from './src/runtime';
 import {
   FirebaseLeaderboardService,
+  FirebaseReferralService,
   HapticsService,
   SlackshiftStorage,
   SoundService,
+  buildInviteShareMessage,
   createDefaultPersistedData,
   formatPlaytestLog,
+  getAvailableRevives,
   type LeaderboardEntry,
   type PendingLeaderboardSubmission,
   type PersistedData,
@@ -51,6 +54,7 @@ import { RADII, TYPE, getPalette, type ThemeId } from './src/theme';
 import {
   GameScreen,
   HomeScreen,
+  InviteModal,
   LeaderboardModal,
   LessonCompleteModal,
   PauseModal,
@@ -61,7 +65,14 @@ import {
   ThemesModal,
 } from './src/ui';
 
-type OverlayModal = 'none' | 'settings' | 'themes' | 'records' | 'resetConfirm' | 'leaderboard';
+type OverlayModal =
+  | 'none'
+  | 'settings'
+  | 'themes'
+  | 'records'
+  | 'resetConfirm'
+  | 'leaderboard'
+  | 'invite';
 
 function formatCachedAge(fetchedAtMs: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - fetchedAtMs) / 1000));
@@ -74,13 +85,17 @@ function formatCachedAge(fetchedAtMs: number): string {
 }
 
 export default function App() {
-  const [services] = useState(() => ({
-    storage: new SlackshiftStorage(),
-    sound: new SoundService(),
-    haptics: new HapticsService(),
-    leaderboard: new FirebaseLeaderboardService(),
-    boardShared: createBoardSharedValues(),
-  }));
+  const [services] = useState(() => {
+    const leaderboard = new FirebaseLeaderboardService();
+    return {
+      storage: new SlackshiftStorage(),
+      sound: new SoundService(),
+      haptics: new HapticsService(),
+      leaderboard,
+      referrals: new FirebaseReferralService(leaderboard),
+      boardShared: createBoardSharedValues(),
+    };
+  });
 
   const [persisted, setPersisted] = useState<PersistedData>(() => createDefaultPersistedData(false));
   const persistedRef = useRef(persisted);
@@ -108,8 +123,19 @@ export default function App() {
   const [lbCachedAge, setLbCachedAge] = useState<string | null>(null);
   const [resultsSyncText, setResultsSyncText] = useState<string | null>(null);
 
+  const [inviteBusy, setInviteBusy] = useState(false);
+  const [inviteStatusText, setInviteStatusText] = useState<string | null>(null);
+  const [reviveStatusText, setReviveStatusText] = useState<string | null>(null);
+
   const lastFrameMsRef = useRef<number | null>(null);
   const lastLbFetchMsRef = useRef<Record<Mode, number>>({ normal: 0, expert: 0, practice: 0 });
+  const lastRunSubmissionRef = useRef<PendingLeaderboardSubmission | null>(null);
+  const reviveBaselineRef = useRef<{
+    runId: number;
+    clears: number;
+    misses: number;
+    elapsed: number;
+  } | null>(null);
 
   useEffect(() => {
     persistedRef.current = persisted;
@@ -144,7 +170,7 @@ export default function App() {
     }
     toastTimerRef.current = setTimeout(() => {
       setToastText(null);
-    }, 2000);
+    }, 2200);
   }, []);
 
   const persistData = useCallback(
@@ -188,6 +214,78 @@ export default function App() {
     }
     return data;
   }, [services, persistData]);
+
+  const syncReferralState = useCallback(
+    async (explicitCheck: boolean): Promise<{ ok: boolean; code: string; available: number }> => {
+      let data = persistedRef.current;
+      if (!services.leaderboard.isConfigured()) {
+        return {
+          ok: false,
+          code: data.profile.inviteCode,
+          available: getAvailableRevives(data.profile),
+        };
+      }
+
+      if (explicitCheck) {
+        setInviteBusy(true);
+      }
+
+      const codeRes = await services.referrals.ensureInviteCode(
+        data.profile.inviteCode,
+        data.firebaseSession,
+      );
+      if (codeRes.session && codeRes.session !== data.firebaseSession) {
+        data = { ...persistedRef.current, firebaseSession: codeRes.session };
+      } else {
+        data = persistedRef.current;
+      }
+      if (codeRes.ok && codeRes.code && codeRes.code !== data.profile.inviteCode) {
+        data = {
+          ...data,
+          profile: { ...data.profile, inviteCode: codeRes.code },
+        };
+      }
+
+      const countRes = await services.referrals.fetchVerifiedReferralCount(data.firebaseSession);
+      if (countRes.session && countRes.session !== data.firebaseSession) {
+        data = { ...data, firebaseSession: countRes.session };
+      }
+
+      let nextAvailable = getAvailableRevives(data.profile);
+      if (countRes.ok) {
+        const nextVerified = Math.max(data.profile.verifiedReferralsCount, countRes.count);
+        if (nextVerified !== data.profile.verifiedReferralsCount) {
+          data = {
+            ...data,
+            profile: { ...data.profile, verifiedReferralsCount: nextVerified },
+          };
+        }
+        nextAvailable = getAvailableRevives(data.profile);
+      }
+
+      if (data !== persistedRef.current) {
+        persistData(data);
+      }
+
+      if (explicitCheck) {
+        setInviteBusy(false);
+        const msg = countRes.ok
+          ? nextAvailable > 0
+            ? `${nextAvailable} revive${nextAvailable === 1 ? '' : 's'} ready to use.`
+            : 'No new verified friend installs yet.'
+          : (countRes.error ?? codeRes.error ?? 'Could not check installs right now.');
+        setInviteStatusText(msg);
+        setReviveStatusText(msg);
+      }
+
+      return {
+        ok: codeRes.ok || countRes.ok,
+        code: data.profile.inviteCode,
+        available: nextAvailable,
+      };
+    },
+    [services, persistData],
+  );
 
   const loadLeaderboardForMode = useCallback(
     async (mode: Mode) => {
@@ -265,7 +363,11 @@ export default function App() {
         if (loaded.error) {
           setStorageError(loaded.error);
         }
-        void flushPendingSubmissions();
+        void flushPendingSubmissions().then(() => {
+          if (active) {
+            void syncReferralState(false);
+          }
+        });
       });
 
     return () => {
@@ -275,7 +377,7 @@ export default function App() {
       }
       sound.dispose();
     };
-  }, [services, flushPendingSubmissions]);
+  }, [services, flushPendingSubmissions, syncReferralState]);
 
   useEffect(() => {
     services.sound.setEnabled(persisted.settings.sound);
@@ -322,7 +424,7 @@ export default function App() {
         data = services.storage.clearPendingSubmission(data, submission.mode);
         persistData(data);
         if (showResultMessage) {
-          setResultsSyncText('Posted to Global standings.');
+          setResultsSyncText(`Posted high score to Global standings as ${submission.handle}.`);
         }
       } else {
         persistData(data);
@@ -346,6 +448,9 @@ export default function App() {
             previousBestAtRunStartRef.current = currentPersisted.records.best[ev.mode];
             setPreviousBestAtRunStart(currentPersisted.records.best[ev.mode]);
             setResultsSyncText(null);
+            setReviveStatusText(null);
+            lastRunSubmissionRef.current = null;
+            reviveBaselineRef.current = null;
             currentPersisted = storage.recordRunStarted(currentPersisted, ev.isRetry);
             currentPersisted = storage.withCheckpoint(currentPersisted, {
               runId: ev.runId,
@@ -360,6 +465,11 @@ export default function App() {
             sound.play('start');
             break;
           }
+          case 'runRevived': {
+            sound.play('start');
+            haptics.trigger('clear');
+            break;
+          }
           case 'ropeMoved': {
             sound.play('ropeTick');
             break;
@@ -369,9 +479,21 @@ export default function App() {
             haptics.trigger('align');
             break;
           }
+          case 'clampedBlocked': {
+            sound.play('button');
+            haptics.trigger('button');
+            showToast(`Lane ${LANE_LABELS[ev.lane]} is clamped — pull another lane or strip.`);
+            break;
+          }
+          case 'twistIntroduced': {
+            haptics.trigger('clear');
+            break;
+          }
           case 'gateCleared': {
-            sound.play(ev.perfect ? 'perfect' : 'clear', { combo: ev.combo });
-            haptics.trigger(ev.perfect ? 'perfect' : 'clear');
+            sound.play(ev.perfect || ev.goldenHit || ev.overdrive ? 'perfect' : 'clear', {
+              combo: ev.combo,
+            });
+            haptics.trigger(ev.perfect || ev.goldenHit ? 'perfect' : 'clear');
             const nextParticles = spawnBurstParticles(
               particlesRef.current,
               true,
@@ -414,17 +536,30 @@ export default function App() {
             break;
           }
           case 'runEnded': {
-            const committed = storage.commitRunOnce(currentPersisted, {
-              runId: ev.runId,
-              mode: ev.mode,
-              score: ev.score,
-              clears: ev.clears,
-              misses: ev.misses,
-              elapsed: ev.elapsed,
-            });
-            if (committed.committed) {
-              currentPersisted = committed.data;
+            const base = reviveBaselineRef.current;
+            if (base && base.runId === ev.runId) {
+              currentPersisted = storage.recordRevivedRunDelta(currentPersisted, {
+                mode: ev.mode,
+                score: ev.score,
+                extraClears: Math.max(0, ev.clears - base.clears),
+                extraMisses: Math.max(0, ev.misses - base.misses),
+                extraElapsed: Math.max(0, ev.elapsed - base.elapsed),
+              });
+              reviveBaselineRef.current = null;
               shouldPersist = true;
+            } else {
+              const committed = storage.commitRunOnce(currentPersisted, {
+                runId: ev.runId,
+                mode: ev.mode,
+                score: ev.score,
+                clears: ev.clears,
+                misses: ev.misses,
+                elapsed: ev.elapsed,
+              });
+              if (committed.committed) {
+                currentPersisted = committed.data;
+                shouldPersist = true;
+              }
             }
             bumpCancelToken();
 
@@ -435,26 +570,42 @@ export default function App() {
 
             if (ev.score > 0) {
               const showStatus = ev.reason === 'out_of_lives';
-              if (!currentPersisted.profile.leaderboardOptIn) {
-                if (showStatus) setResultsSyncText('Global leaderboard sharing is off in Settings.');
-              } else if (!currentPersisted.profile.handle) {
+              const accuracy = Math.round(
+                (100 * ev.clears) / Math.max(1, ev.clears + ev.misses),
+              );
+              const sub: PendingLeaderboardSubmission = {
+                mode: ev.mode,
+                handle: currentPersisted.profile.handle,
+                score: ev.score,
+                clears: ev.clears,
+                misses: ev.misses,
+                accuracy,
+                elapsedSeconds: ev.elapsed,
+                updatedAt: new Date().toISOString(),
+              };
+
+              if (showStatus) {
+                lastRunSubmissionRef.current = sub;
+              }
+
+              if (!currentPersisted.profile.handle) {
+                if (showStatus && currentPersisted.profile.globalPromptAnswered) {
+                  setResultsSyncText('Set an in-game name in Global to record high scores.');
+                }
+              } else if (!currentPersisted.profile.leaderboardOptIn) {
                 if (showStatus) {
-                  setResultsSyncText('Set a workshop handle in Global to post this score.');
+                  setResultsSyncText('Global leaderboard sharing is off in Settings.');
+                }
+              } else if (
+                previousBestAtRunStartRef.current > 0 &&
+                ev.score <= previousBestAtRunStartRef.current
+              ) {
+                if (showStatus) {
+                  setResultsSyncText(
+                    `Global best stays at ${previousBestAtRunStartRef.current.toLocaleString()} (beat it to update).`,
+                  );
                 }
               } else {
-                const accuracy = Math.round(
-                  (100 * ev.clears) / Math.max(1, ev.clears + ev.misses),
-                );
-                const sub: PendingLeaderboardSubmission = {
-                  mode: ev.mode,
-                  handle: currentPersisted.profile.handle,
-                  score: ev.score,
-                  clears: ev.clears,
-                  misses: ev.misses,
-                  accuracy,
-                  elapsedSeconds: ev.elapsed,
-                  updatedAt: new Date().toISOString(),
-                };
                 if (shouldPersist) {
                   persistData(currentPersisted);
                   shouldPersist = false;
@@ -465,7 +616,7 @@ export default function App() {
             break;
           }
           case 'tutorialStepCompleted': {
-            sound.play('clear');
+            sound.play(ev.done ? 'perfect' : 'clear');
             haptics.trigger('tutorialStep');
             bumpCancelToken();
             if (ev.done && !currentPersisted.profile.tutorialCompleted) {
@@ -484,7 +635,7 @@ export default function App() {
         persistData(currentPersisted);
       }
     },
-    [services, bumpCancelToken, persistData, submitScoreForRun],
+    [services, bumpCancelToken, persistData, submitScoreForRun, showToast],
   );
 
   const dispatch = useCallback(
@@ -500,10 +651,13 @@ export default function App() {
     [services, handleEngineEvents],
   );
 
-  // Monotonic frame loop: Skia + Reanimated bar update every frame via SharedValues;
-  // React HUD re-renders only on discrete events or 0.1s text boundary changes (~10Hz max).
+  // Monotonic frame loop for active play and Step 4 timed tutorial gate
+  const shouldRunFrameLoop =
+    gameState.status === 'playing' ||
+    (gameState.status === 'tutorial' && gameState.tutorialStep === 3);
+
   useEffect(() => {
-    if (gameState.status !== 'playing') {
+    if (!shouldRunFrameLoop) {
       lastFrameMsRef.current = null;
       return;
     }
@@ -517,10 +671,14 @@ export default function App() {
       lastFrameMsRef.current = now;
       const dt = Math.max(0, (now - prevMs) / 1000);
 
-      if (gameStateRef.current.status === 'playing') {
+      const cur = gameStateRef.current;
+      const activeTick =
+        cur.status === 'playing' || (cur.status === 'tutorial' && cur.tutorialStep === 3);
+
+      if (activeTick) {
         const shared = services.boardShared;
         const uiLengths: RopeLengths = [shared.len0.value, shared.len1.value, shared.len2.value];
-        const prevState = gameStateRef.current;
+        const prevState = cur;
         const syncedState: RunState =
           uiLengths[0] !== prevState.lengths[0] ||
           uiLengths[1] !== prevState.lengths[1] ||
@@ -542,12 +700,11 @@ export default function App() {
         const result = stepGame(syncedState, { type: 'tick', dt });
         gameStateRef.current = result.state;
 
-        setBoardTimerFraction(
-          shared,
-          clamp(result.state.gate.timer / Math.max(0.001, result.state.gate.period), 0, 1),
-        );
+        syncBoardDynamicFrame(shared, result.state);
 
-        const gateChanged = result.state.gate.number !== prevState.gate.number;
+        const gateChanged =
+          result.state.gate.number !== prevState.gate.number ||
+          result.state.tutorialStep !== prevState.tutorialStep;
         if (gateChanged) {
           syncBoardGateOnly(shared, result.state);
         }
@@ -575,6 +732,8 @@ export default function App() {
         const prevElapsedSec = Math.floor(prevState.elapsed);
         const nextElapsedSec = Math.floor(result.state.elapsed);
         const flashChanged = (prevState.flash !== null) !== (result.state.flash !== null);
+        const bannerChanged =
+          (prevState.twistBanner !== null) !== (result.state.twistBanner !== null);
 
         if (
           result.events.length > 0 ||
@@ -582,13 +741,18 @@ export default function App() {
           gateChanged ||
           nextTenths !== prevTenths ||
           nextElapsedSec !== prevElapsedSec ||
-          flashChanged
+          flashChanged ||
+          bannerChanged
         ) {
           setGameState(result.state);
         }
       }
 
-      if (gameStateRef.current.status === 'playing') {
+      const nextStatus = gameStateRef.current.status;
+      if (
+        nextStatus === 'playing' ||
+        (nextStatus === 'tutorial' && gameStateRef.current.tutorialStep === 3)
+      ) {
         rafId = requestAnimationFrame(frame);
       }
     };
@@ -597,7 +761,7 @@ export default function App() {
     return () => {
       cancelAnimationFrame(rafId);
     };
-  }, [gameState.status, services, handleEngineEvents]);
+  }, [shouldRunFrameLoop, services, handleEngineEvents]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextAppState) => {
@@ -705,6 +869,7 @@ export default function App() {
   }, [startTutorial, startNewRun]);
 
   const handleSkipTutorial = useCallback(() => {
+    services.sound.play('button');
     if (!persistedRef.current.profile.tutorialCompleted) {
       persistData({
         ...persistedRef.current,
@@ -712,7 +877,7 @@ export default function App() {
       });
     }
     startNewRun('normal', false);
-  }, [persistData, startNewRun]);
+  }, [services, persistData, startNewRun]);
 
   const handleToggleSetting = useCallback(
     (
@@ -747,7 +912,11 @@ export default function App() {
     (value: boolean) => {
       const next: PersistedData = {
         ...persistedRef.current,
-        profile: { ...persistedRef.current.profile, leaderboardOptIn: value },
+        profile: {
+          ...persistedRef.current.profile,
+          leaderboardOptIn: value,
+          globalPromptAnswered: true,
+        },
       };
       persistData(next);
     },
@@ -772,13 +941,31 @@ export default function App() {
     services.sound.play('ropeTick');
   }, [services]);
 
+  const handleClampedBlocked = useCallback(
+    (lane: LaneIndex) => {
+      services.sound.play('button');
+      services.haptics.trigger('button');
+      showToast(`Lane ${LANE_LABELS[lane]} is clamped — pull another lane or strip.`);
+    },
+    [services, showToast],
+  );
+
+  const handleTutorialProgress = useCallback(
+    (lengths: RopeLengths) => {
+      if (gameStateRef.current.status === 'tutorial') {
+        dispatch({ type: 'syncLengths', lengths });
+      }
+    },
+    [dispatch],
+  );
+
   const handleLaneAligned = useCallback(
-    (lane: LaneIndex, lengths: RopeLengths) => {
+    (_lane: LaneIndex, lengths: RopeLengths) => {
       services.sound.play('align');
       services.haptics.trigger('align');
       const cur = gameStateRef.current;
       if (cur.status === 'tutorial') {
-        dispatch({ type: 'moveBob', lane, targetLength: lengths[lane] });
+        dispatch({ type: 'syncLengths', lengths });
       } else {
         gameStateRef.current = {
           ...cur,
@@ -793,20 +980,27 @@ export default function App() {
     [services, dispatch],
   );
 
-  const handleCommitLengths = useCallback((lengths: RopeLengths) => {
-    const cur = gameStateRef.current;
-    if (cur.status !== 'playing' && cur.status !== 'tutorial') {
-      return;
-    }
-    gameStateRef.current = {
-      ...cur,
-      lengths,
-      gate: {
-        ...cur.gate,
-        aligned: computeAligned(lengths, cur.gate.target, cur.gate.band),
-      },
-    };
-  }, []);
+  const handleCommitLengths = useCallback(
+    (lengths: RopeLengths) => {
+      const cur = gameStateRef.current;
+      if (cur.status === 'tutorial') {
+        dispatch({ type: 'syncLengths', lengths });
+        return;
+      }
+      if (cur.status !== 'playing') {
+        return;
+      }
+      gameStateRef.current = {
+        ...cur,
+        lengths,
+        gate: {
+          ...cur.gate,
+          aligned: computeAligned(lengths, cur.gate.target, cur.gate.band),
+        },
+      };
+    },
+    [dispatch],
+  );
 
   const handleMovePair = useCallback(
     (pairIndex: PairIndex, delta: number) => {
@@ -832,11 +1026,22 @@ export default function App() {
     void loadLeaderboardForMode('normal');
   }, [loadLeaderboardForMode]);
 
+  const handleOpenInvite = useCallback(() => {
+    setInviteStatusText(null);
+    setOverlay('invite');
+    void syncReferralState(false);
+  }, [syncReferralState]);
+
   const handleSaveHandle = useCallback(
     async (nextHandle: string): Promise<{ ok: boolean; error: string | null }> => {
       let data: PersistedData = {
         ...persistedRef.current,
-        profile: { ...persistedRef.current.profile, handle: nextHandle },
+        profile: {
+          ...persistedRef.current.profile,
+          handle: nextHandle,
+          leaderboardOptIn: true,
+          globalPromptAnswered: true,
+        },
       };
 
       for (const m of ['normal', 'expert', 'practice'] as const) {
@@ -853,7 +1058,7 @@ export default function App() {
       }
       persistData(data);
 
-      if (services.leaderboard.isConfigured() && data.profile.leaderboardOptIn) {
+      if (services.leaderboard.isConfigured()) {
         await flushPendingSubmissions();
         void loadLeaderboardForMode('normal');
       }
@@ -862,6 +1067,149 @@ export default function App() {
     },
     [services, persistData, flushPendingSubmissions, loadLeaderboardForMode],
   );
+
+  const handleSaveNameAndRecordGlobal = useCallback(
+    async (nextHandle: string): Promise<{ ok: boolean; error: string | null }> => {
+      const data: PersistedData = {
+        ...persistedRef.current,
+        profile: {
+          ...persistedRef.current.profile,
+          handle: nextHandle,
+          leaderboardOptIn: true,
+          globalPromptAnswered: true,
+        },
+      };
+      persistData(data);
+      services.sound.play('button');
+
+      const pendingSub = lastRunSubmissionRef.current;
+      if (pendingSub) {
+        const namedSub: PendingLeaderboardSubmission = { ...pendingSub, handle: nextHandle };
+        lastRunSubmissionRef.current = namedSub;
+        await submitScoreForRun(namedSub, true);
+      }
+
+      return { ok: true, error: null };
+    },
+    [services, persistData, submitScoreForRun],
+  );
+
+  const handleDeclineGlobalPrompt = useCallback(() => {
+    services.sound.play('button');
+    persistData({
+      ...persistedRef.current,
+      profile: {
+        ...persistedRef.current.profile,
+        leaderboardOptIn: false,
+        globalPromptAnswered: true,
+      },
+    });
+    setResultsSyncText('Kept local only. You can enable Global anytime in Settings.');
+  }, [services, persistData]);
+
+  const handleShareInvite = useCallback(async () => {
+    services.sound.play('button');
+    let code = persistedRef.current.profile.inviteCode;
+    if (!code) {
+      const synced = await syncReferralState(true);
+      code = synced.code;
+    }
+    if (!code) {
+      showToast('Connect to the internet first to reserve your invite code.');
+      return;
+    }
+    try {
+      await Share.share({ message: buildInviteShareMessage(code) });
+    } catch {
+      await Clipboard.setStringAsync(buildInviteShareMessage(code)).catch(() => {});
+      showToast(`Invite code ${code} copied`);
+    }
+  }, [services, syncReferralState, showToast]);
+
+  const handleCopyInviteCode = useCallback(() => {
+    services.sound.play('button');
+    const code = persistedRef.current.profile.inviteCode;
+    if (!code) return;
+    void Clipboard.setStringAsync(code)
+      .then(() => showToast(`Copied invite code ${code}`))
+      .catch(() => showToast('Could not copy invite code'));
+  }, [services, showToast]);
+
+  const handleRedeemInviteCode = useCallback(
+    async (rawCode: string): Promise<{ ok: boolean; error: string | null }> => {
+      let data = persistedRef.current;
+      const res = await services.referrals.redeemInviteCode(
+        rawCode,
+        data.records.clears,
+        data.firebaseSession,
+      );
+      if (res.session && res.session !== data.firebaseSession) {
+        data = { ...persistedRef.current, firebaseSession: res.session };
+      } else {
+        data = persistedRef.current;
+      }
+
+      if (res.ok) {
+        data = {
+          ...data,
+          profile: {
+            ...data.profile,
+            redeemedInviteCode: res.code,
+          },
+        };
+        persistData(data);
+        services.sound.play('newBest');
+        services.haptics.trigger('perfect');
+        return { ok: true, error: null };
+      }
+
+      if (data !== persistedRef.current) {
+        persistData(data);
+      }
+      return { ok: false, error: res.error ?? 'Could not claim invite code.' };
+    },
+    [services, persistData],
+  );
+
+  const handleReviveWithToken = useCallback(() => {
+    const cur = gameStateRef.current;
+    const curData = persistedRef.current;
+    if (cur.status !== 'over' || cur.revivesUsed > 0 || getAvailableRevives(curData.profile) <= 0) {
+      return;
+    }
+
+    reviveBaselineRef.current = {
+      runId: cur.runId,
+      clears: cur.clears,
+      misses: cur.misses,
+      elapsed: cur.elapsed,
+    };
+
+    const nextData = services.storage.withCheckpoint(
+      {
+        ...curData,
+        profile: {
+          ...curData.profile,
+          revivesConsumed: curData.profile.revivesConsumed + 1,
+        },
+      },
+      {
+        runId: cur.runId,
+        mode: cur.mode,
+        score: cur.score,
+        clears: cur.clears,
+        misses: cur.misses,
+        elapsed: cur.elapsed,
+      },
+    );
+    persistData(nextData);
+    setResultsSyncText(null);
+    setReviveStatusText(null);
+    lastRunSubmissionRef.current = null;
+    services.sound.unlockFromGesture();
+    services.sound.restartMusic('playing');
+    dispatch({ type: 'revive' });
+  }, [services, persistData, dispatch]);
 
   const handleCopyLog = useCallback(() => {
     const text = formatPlaytestLog(persistedRef.current.records);
@@ -892,7 +1240,14 @@ export default function App() {
     persisted.records.best.expert,
     persisted.records.best.practice,
   );
+  const availableRevives = getAvailableRevives(persisted.profile);
   const isNewBest = gameState.status === 'over' && gameState.score > previousBestAtRunStart;
+  const showGlobalNamePrompt =
+    gameState.status === 'over' &&
+    gameState.score > 0 &&
+    !persisted.profile.handle &&
+    !persisted.profile.globalPromptAnswered;
+
   const pendingCount = useMemo(
     () =>
       (['normal', 'expert', 'practice'] as const).filter(
@@ -911,6 +1266,8 @@ export default function App() {
             <HomeScreen
               palette={palette}
               themeId={persisted.settings.theme}
+              playerHandle={persisted.profile.handle}
+              availableRevives={availableRevives}
               highContrast={persisted.settings.highContrast}
               reducedMotion={persisted.settings.reducedMotion}
               storageError={storageError}
@@ -930,6 +1287,11 @@ export default function App() {
                 services.sound.unlockFromGesture();
                 services.sound.play('button');
                 handleOpenLeaderboard();
+              }}
+              onOpenInvite={() => {
+                services.sound.unlockFromGesture();
+                services.sound.play('button');
+                handleOpenInvite();
               }}
               onOpenSettings={() => {
                 services.sound.unlockFromGesture();
@@ -961,10 +1323,13 @@ export default function App() {
                 bumpCancelToken();
                 dispatch({ type: 'pause' });
               }}
+              onSkipTutorial={handleSkipTutorial}
               onRopeTickAudio={handleRopeTickAudio}
               onLaneAligned={handleLaneAligned}
               onCommitLengths={handleCommitLengths}
               onMovePair={handleMovePair}
+              onClampedBlocked={handleClampedBlocked}
+              onTutorialProgress={handleTutorialProgress}
             />
           )}
 
@@ -1012,6 +1377,18 @@ export default function App() {
             elapsed={gameState.elapsed}
             reducedMotion={persisted.settings.reducedMotion}
             globalSyncText={resultsSyncText}
+            showGlobalNamePrompt={showGlobalNamePrompt}
+            onSaveNameAndRecordGlobal={handleSaveNameAndRecordGlobal}
+            onKeepLocalOnly={handleDeclineGlobalPrompt}
+            canRevive={gameState.revivesUsed === 0}
+            availableRevives={availableRevives}
+            inviteCode={persisted.profile.inviteCode}
+            checkingRevives={inviteBusy}
+            reviveStatusText={reviveStatusText}
+            configured={services.leaderboard.isConfigured()}
+            onReviveWithToken={handleReviveWithToken}
+            onShareInvite={() => void handleShareInvite()}
+            onCheckRevives={() => void syncReferralState(true)}
             onRetry={() => startNewRun('normal', true)}
             onOpenLeaderboard={() => {
               services.sound.play('button');
@@ -1095,6 +1472,25 @@ export default function App() {
             reducedMotion={persisted.settings.reducedMotion}
             onSaveHandle={handleSaveHandle}
             onRefresh={() => void loadLeaderboardForMode('normal')}
+            onClose={() => setOverlay('none')}
+          />
+
+          <InviteModal
+            visible={overlay === 'invite'}
+            palette={palette}
+            inviteCode={persisted.profile.inviteCode}
+            redeemedInviteCode={persisted.profile.redeemedInviteCode}
+            verifiedReferralsCount={persisted.profile.verifiedReferralsCount}
+            availableRevives={availableRevives}
+            totalClears={persisted.records.clears}
+            configured={services.leaderboard.isConfigured()}
+            busy={inviteBusy}
+            statusMessage={inviteStatusText}
+            reducedMotion={persisted.settings.reducedMotion}
+            onShareInvite={() => void handleShareInvite()}
+            onCopyInviteCode={handleCopyInviteCode}
+            onRefreshReferrals={() => void syncReferralState(true)}
+            onRedeemCode={handleRedeemInviteCode}
             onClose={() => setOverlay('none')}
           />
 

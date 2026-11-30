@@ -8,6 +8,8 @@ import { HomeDemo } from './HomeDemo';
 export interface HomeScreenProps {
   readonly palette: ThemePalette;
   readonly themeId: ThemeId;
+  readonly playerHandle?: string;
+  readonly availableRevives?: number;
   readonly highContrast: boolean;
   readonly reducedMotion: boolean;
   readonly storageError: string | null;
@@ -16,12 +18,15 @@ export interface HomeScreenProps {
   readonly onOpenThemes: () => void;
   readonly onOpenRecords: () => void;
   readonly onOpenLeaderboard: () => void;
+  readonly onOpenInvite: () => void;
   readonly onOpenSettings: () => void;
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = memo(function HomeScreen({
   palette,
   themeId,
+  playerHandle,
+  availableRevives = 0,
   highContrast,
   reducedMotion,
   storageError,
@@ -30,9 +35,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = memo(function HomeScreen({
   onOpenThemes,
   onOpenRecords,
   onOpenLeaderboard,
+  onOpenInvite,
   onOpenSettings,
 }) {
     const insets = useSafeAreaInsets();
+    const cleanHandle = (playerHandle ?? '').trim();
 
     return (
       <View
@@ -55,7 +62,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = memo(function HomeScreen({
         >
           <View style={styles.topBar}>
             <Text style={[TYPE.eyebrow, { color: palette.muted }]}>
-              THE CRAFT UPDATE
+              {cleanHandle ? `PLAYING AS ${cleanHandle.toUpperCase()}` : 'THE CRAFT UPDATE'}
             </Text>
             <CraftButton
               testID="home-settings-btn"
@@ -144,6 +151,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = memo(function HomeScreen({
                 style={styles.navBtn}
               />
             </View>
+            <CraftButton
+              testID="invite-btn"
+              label={
+                availableRevives > 0
+                  ? `Invite friend · ${availableRevives} revive${availableRevives === 1 ? '' : 's'} ready`
+                  : 'Invite friend · +1 Revive'
+              }
+              compact
+              palette={palette}
+              reducedMotion={reducedMotion}
+              onPress={onOpenInvite}
+            />
           </View>
 
           {storageError ? (

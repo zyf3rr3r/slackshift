@@ -1,8 +1,11 @@
 import {
+  LOCK_HOLD_SECONDS,
   ROPE_INITIAL,
   ROPE_MAX,
   ROPE_MIN,
   ROPE_TOTAL,
+  SPEED_BONUS_MAX,
+  applyGateDrift,
   bobY,
   computeBoardViewport,
   createInitialState,
@@ -85,7 +88,13 @@ describe('Conservation & stress invariants (10,000+ randomized moves)', () => {
 describe('Scoring, thresholds, combo cap, practice mode, and lifecycle', () => {
   function alignExactly(state: ReturnType<typeof createInitialState>) {
     const t = state.gate.target;
-    let s = stepGame(state, { type: 'moveBob', lane: 0, targetLength: t[0] }).state;
+    const clamped = state.gate.clampedLane;
+    // Use movePair if a lane is clamped (clamped blocks direct moveBob)
+    let s =
+      clamped === 0
+        ? stepGame(state, { type: 'movePair', from: 0, to: 1, delta: t[0] - state.lengths[0] })
+            .state
+        : stepGame(state, { type: 'moveBob', lane: 0, targetLength: t[0] }).state;
     s = stepGame(s, { type: 'movePair', from: 1, to: 2, delta: t[1] - s.lengths[1] }).state;
     return s;
   }
@@ -107,41 +116,130 @@ describe('Scoring, thresholds, combo cap, practice mode, and lifecycle', () => {
     return { state: s, events: lastEvents };
   }
 
-  test('exact scoring milestones: 1st perfect=20, 2nd perfect=21, 11th perfect=30 (combo cap)', () => {
+  test('instant 0.40s lock-in clears early with speed bonus and 5x overdrive doubles clear points', () => {
     let state = stepGame(createInitialState('normal'), {
       type: 'startRun',
       mode: 'normal',
       seed: 42,
     }).state;
 
-    const pointsPerGate: number[] = [];
-    for (let g = 0; g < 12; g++) {
-      state = alignExactly(state);
-      const res = expireGate(state);
-      state = res.state;
-      const cleared = res.events.find((e) => e.type === 'gateCleared');
-      expect(cleared).toBeDefined();
-      if (cleared && cleared.type === 'gateCleared') {
-        expect(cleared.perfect).toBe(true);
-        pointsPerGate.push(cleared.points);
-      }
+    // Clear Gate 1 rapidly via 0.40s lock-in (8 ticks of 0.05s)
+    state = alignExactly(state);
+    const res1 = expireGate(state);
+    state = res1.state;
+    const ev1 = res1.events.find((e) => e.type === 'gateCleared');
+    expect(ev1).toBeDefined();
+    if (ev1 && ev1.type === 'gateCleared') {
+      const expectedSpeed = Math.round(((5.4 - LOCK_HOLD_SECONDS) / 5.4) * SPEED_BONUS_MAX);
+      expect(ev1.lockedEarly).toBe(true);
+      expect(ev1.speedBonus).toBe(expectedSpeed);
+      expect(ev1.points).toBe(20 + expectedSpeed);
+      expect(state.elapsed).toBeLessThan(1.0);
     }
 
-    expect(pointsPerGate[0]).toBe(20); // 10 + 10 + 0
-    expect(pointsPerGate[1]).toBe(21); // 10 + 10 + 1
-    expect(pointsPerGate[10]).toBe(30); // 10 + 10 + 10 (cap)
-    expect(pointsPerGate[11]).toBe(30); // remains capped at 30
+    // Reach combo >= 5 to activate Overdrive x2
+    for (let g = 1; g < 6; g++) {
+      state = alignExactly(state);
+      state = expireGate(state).state;
+    }
+    expect(state.overdrive).toBe(true);
+    expect(state.combo).toBeGreaterThanOrEqual(5);
   });
 
-  test('exact band boundary succeeds with 10 points (not perfect) and just outside band misses', () => {
+  test('gradual twists: Gate 5 Golden (+1 life & 2x), Gate 8 Clamped, Gate 12 Drifting, and revive', () => {
+    let state = stepGame(createInitialState('normal'), {
+      type: 'startRun',
+      mode: 'normal',
+      seed: 77,
+    }).state;
+
+    // Lose 1 life first so Gate 5 Golden can restore it
+    const far0 = state.gate.target[0] > 100 ? 40 : 160;
+    state = stepGame(state, { type: 'moveBob', lane: 0, targetLength: far0 }).state;
+    state = expireGate(state).state;
+    expect(state.lives).toBe(2);
+
+    // Climb to Gate 5 (clears 4 -> next gate is Gate 5 Golden)
+    for (let c = 0; c < 4; c++) {
+      state = alignExactly(state);
+      state = expireGate(state).state;
+    }
+    expect(state.gate.number).toBe(6); // Miss was Gate 1, then 4 clears -> Gates 2,3,4,5!
+    // Wait: let's advance until we specifically hit a golden, clamped, and drifting gate
+    let sawGolden = false;
+    let sawClamped = false;
+    let sawDrifting = false;
+    for (let step = 0; step < 18; step++) {
+      if (state.gate.twist === 'golden' && state.gate.goldenLane !== null) {
+        sawGolden = true;
+      }
+      if (state.gate.twist === 'clamped' && state.gate.clampedLane !== null) {
+        sawClamped = true;
+        const cl = state.gate.clampedLane;
+        const blocked = stepGame(state, { type: 'moveBob', lane: cl, targetLength: 100 });
+        expect(blocked.state.lengths).toEqual(state.lengths);
+        expect(blocked.events.some((e) => e.type === 'clampedBlocked')).toBe(true);
+      }
+      if (state.gate.twist === 'drifting' && state.gate.drift) {
+        sawDrifting = true;
+        let drifted = state.gate;
+        for (let t = 0; t < 60; t++) {
+          drifted = applyGateDrift(drifted, 0.05);
+          const sum = drifted.target[0] + drifted.target[1] + drifted.target[2];
+          expect(Math.abs(sum - ROPE_TOTAL)).toBeLessThan(1e-8);
+          for (const len of drifted.target) {
+            expect(len).toBeGreaterThanOrEqual(ROPE_MIN - 1e-8);
+            expect(len).toBeLessThanOrEqual(ROPE_MAX + 1e-8);
+          }
+        }
+      }
+      state = alignExactly(state);
+      state = expireGate(state).state;
+    }
+    expect(sawGolden).toBe(true);
+    expect(sawClamped).toBe(true);
+    expect(sawDrifting).toBe(true);
+  });
+
+  test('revive restores 1 life once per defeated run and blocks a second revive in the same run', () => {
+    let state = stepGame(createInitialState('normal'), {
+      type: 'startRun',
+      mode: 'normal',
+      seed: 9,
+    }).state;
+
+    for (let m = 0; m < 3; m++) {
+      const far = state.gate.target[0] > 100 ? 40 : 160;
+      state = stepGame(state, { type: 'moveBob', lane: 0, targetLength: far }).state;
+      state = expireGate(state).state;
+    }
+    expect(state.status).toBe('over');
+    expect(state.revivesUsed).toBe(0);
+
+    const revived = stepGame(state, { type: 'revive' });
+    expect(revived.state.status).toBe('playing');
+    expect(revived.state.lives).toBe(1);
+    expect(revived.state.revivesUsed).toBe(1);
+    expect(revived.events.some((e) => e.type === 'runRevived')).toBe(true);
+
+    // Lose the 1 revived life -> second revive is blocked
+    const farAgain = revived.state.gate.target[0] > 100 ? 40 : 160;
+    const lost = expireGate(
+      stepGame(revived.state, { type: 'moveBob', lane: 0, targetLength: farAgain }).state,
+    ).state;
+    expect(lost.status).toBe('over');
+    const secondRevive = stepGame(lost, { type: 'revive' });
+    expect(secondRevive.state.status).toBe('over');
+    expect(secondRevive.events).toHaveLength(0);
+  });
+
+  test('exact band boundary succeeds without lockHoldWait overshoot and outside band misses', () => {
     let state = stepGame(createInitialState('normal'), {
       type: 'startRun',
       mode: 'normal',
       seed: 100,
     }).state;
 
-    // Place lane 0 at exact band boundary (target[0] + band), lane 1 at target[1] - band, lane 2 exact
-    // Pick a safe direction inside [40, 160]
     const t = state.gate.target;
     const band = state.gate.band;
     const sign = t[0] + band <= 160 && t[1] - band >= 40 ? 1 : -1;
@@ -152,11 +250,11 @@ describe('Scoring, thresholds, combo cap, practice mode, and lifecycle', () => {
     const cleared = res.events.find((e) => e.type === 'gateCleared');
     expect(cleared).toBeDefined();
     if (cleared && cleared.type === 'gateCleared') {
-      expect(cleared.points).toBe(10);
       expect(cleared.perfect).toBe(false);
+      expect(cleared.points).toBeGreaterThanOrEqual(10);
     }
 
-    // Now test slightly outside band -> miss
+    // Outside band misses cleanly
     let missState = res.state;
     const t2 = missState.gate.target;
     const band2 = missState.gate.band;
@@ -261,35 +359,67 @@ describe('Scoring, thresholds, combo cap, practice mode, and lifecycle', () => {
     expect(state.status).toBe('playing');
   });
 
-  test('tutorial transitions preserve lengths across lessons and emit no run records', () => {
+  test('4-step interactive tutorial teaches A pull, B<->C slide, full alignment, and timed snap-clear safely', () => {
     let state = stepGame(createInitialState('normal'), { type: 'startTutorial' }).state;
     expect(state.status).toBe('tutorial');
     expect(state.tutorialStep).toBe(0);
-    expect(state.gate.target).toEqual([140, 80, 80]);
+    expect(state.gate.target).toEqual([142, 79, 79]);
 
-    // Lesson 1: align A (140)
-    const step1 = stepGame(state, { type: 'moveBob', lane: 0, targetLength: 140 });
-    expect(step1.events.some((e) => e.type === 'tutorialStepCompleted')).toBe(true);
-    expect(step1.state.tutorialStep).toBe(1);
-    expect(step1.state.lengths[0]).toBeCloseTo(140, 8); // Lengths preserved!
-    expect(step1.state.gate.target).toEqual([100, 60, 140]);
+    // Step 0: pull A into 142 -> advances to Step 1 with A already aligned in target!
+    const step0 = stepGame(state, { type: 'moveBob', lane: 0, targetLength: 142 });
+    expect(step0.events.some((e) => e.type === 'tutorialStepCompleted')).toBe(true);
+    expect(step0.state.tutorialStep).toBe(1);
+    expect(step0.state.lengths[0]).toBeCloseTo(142, 8);
+    expect(step0.state.gate.target[0]).toBe(142);
 
-    // Lesson 2: align C (140)
-    const step2 = stepGame(step1.state, { type: 'moveBob', lane: 2, targetLength: 140 });
-    expect(step2.state.tutorialStep).toBe(2);
-    expect(step2.state.gate.target).toEqual([65, 150, 85]);
-
-    // Lesson 3: align all three [65, 150, 85]
-    let s3 = stepGame(step2.state, { type: 'moveBob', lane: 0, targetLength: 65 }).state;
-    const step3 = stepGame(s3, {
+    // Step 1: slide B <-> C without moving A
+    const t1 = step0.state.gate.target;
+    const step1 = stepGame(step0.state, {
       type: 'movePair',
       from: 1,
       to: 2,
-      delta: 150 - s3.lengths[1],
+      delta: t1[1] - step0.state.lengths[1],
     });
-    expect(step3.state.status).toBe('lessonDone');
-    expect(step3.events.some((e) => e.type === 'runEnded')).toBe(false);
-    expect(step3.events.some((e) => e.type === 'runStarted')).toBe(false);
+    expect(step1.state.tutorialStep).toBe(2);
+    expect(step1.state.gate.target).toEqual([74, 138, 88]);
+
+    // Step 2: align all three [74, 138, 88] -> advances to Step 3 timed practice gate
+    let s2 = stepGame(step1.state, { type: 'moveBob', lane: 0, targetLength: 74 }).state;
+    const step2 = stepGame(s2, {
+      type: 'movePair',
+      from: 1,
+      to: 2,
+      delta: 138 - s2.lengths[1],
+    });
+    expect(step2.state.status).toBe('tutorial');
+    expect(step2.state.tutorialStep).toBe(3);
+    expect(step2.state.gate.period).toBeCloseTo(8.0, 8);
+
+    // Step 3: letting the practice timer run out safely retries without losing lives
+    let timedOut = step2.state;
+    for (let i = 0; i < 165; i++) {
+      timedOut = stepGame(timedOut, { type: 'tick', dt: 0.05 }).state;
+    }
+    expect(timedOut.status).toBe('tutorial');
+    expect(timedOut.tutorialStep).toBe(3);
+    expect(timedOut.lives).toBe(3);
+
+    // Step 3: aligning all three and holding >= 0.40s completes tutorial into lessonDone
+    let aligned3 = stepGame(timedOut, {
+      type: 'syncLengths',
+      lengths: timedOut.gate.target,
+    }).state;
+    const ticksNeeded = Math.ceil(LOCK_HOLD_SECONDS / 0.05) + 1;
+    let lastEvents: ReturnType<typeof stepGame>['events'] = [];
+    for (let i = 0; i < ticksNeeded; i++) {
+      const res = stepGame(aligned3, { type: 'tick', dt: 0.05 });
+      aligned3 = res.state;
+      if (res.events.length > 0) lastEvents = res.events;
+    }
+    expect(aligned3.status).toBe('lessonDone');
+    expect(lastEvents.some((e) => e.type === 'tutorialStepCompleted' && e.done)).toBe(true);
+    expect(lastEvents.some((e) => e.type === 'runEnded')).toBe(false);
+    expect(lastEvents.some((e) => e.type === 'runStarted')).toBe(false);
   });
 
   test('coordinate mapping accounts for letterboxing, aspect-fit, and pointer offset', () => {

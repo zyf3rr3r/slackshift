@@ -1,5 +1,5 @@
 import { makeMutable, type SharedValue } from 'react-native-reanimated';
-import { ROPE_INITIAL, clamp, type RunState } from '../engine';
+import { LOCK_HOLD_SECONDS, ROPE_INITIAL, clamp, type RunState } from '../engine';
 
 export interface BoardSharedValues {
   readonly len0: SharedValue<number>;
@@ -16,6 +16,13 @@ export interface BoardSharedValues {
   readonly activePair: SharedValue<number>;
   readonly pairDragOffset: SharedValue<number>;
   readonly timerFraction: SharedValue<number>;
+  readonly lockProgress: SharedValue<number>;
+  readonly goldenLane: SharedValue<number>;
+  readonly clampedLane: SharedValue<number>;
+  readonly driftLaneA: SharedValue<number>;
+  readonly driftLaneB: SharedValue<number>;
+  readonly overdrive: SharedValue<number>;
+  readonly tutorialStep: SharedValue<number>;
   readonly reducedMotion: SharedValue<number>;
   readonly interactive: SharedValue<number>;
   readonly stripsEnabled: SharedValue<number>;
@@ -45,10 +52,26 @@ export function createBoardSharedValues(): BoardSharedValues {
     activePair: makeMutable(-1),
     pairDragOffset: makeMutable(0),
     timerFraction: makeMutable(1),
+    lockProgress: makeMutable(0),
+    goldenLane: makeMutable(-1),
+    clampedLane: makeMutable(-1),
+    driftLaneA: makeMutable(-1),
+    driftLaneB: makeMutable(-1),
+    overdrive: makeMutable(0),
+    tutorialStep: makeMutable(-1),
     reducedMotion: makeMutable(0),
     interactive: makeMutable(0),
     stripsEnabled: makeMutable(1),
   };
+}
+
+function syncTwistMeta(shared: BoardSharedValues, s: RunState): void {
+  shared.goldenLane.value = s.gate.goldenLane ?? -1;
+  shared.clampedLane.value = s.gate.clampedLane ?? -1;
+  shared.driftLaneA.value = s.gate.drift ? s.gate.drift.laneA : -1;
+  shared.driftLaneB.value = s.gate.drift ? s.gate.drift.laneB : -1;
+  shared.overdrive.value = s.overdrive ? 1 : 0;
+  shared.tutorialStep.value = s.status === 'tutorial' ? s.tutorialStep : -1;
 }
 
 export function syncBoardSharedFromState(shared: BoardSharedValues, s: RunState): void {
@@ -62,11 +85,13 @@ export function syncBoardSharedFromState(shared: BoardSharedValues, s: RunState)
   shared.aligned0.value = s.gate.aligned[0] ? 1 : 0;
   shared.aligned1.value = s.gate.aligned[1] ? 1 : 0;
   shared.aligned2.value = s.gate.aligned[2] ? 1 : 0;
+  shared.lockProgress.value = clamp(s.gate.lockHold / LOCK_HOLD_SECONDS, 0, 1);
   shared.timerFraction.value =
-    s.status === 'tutorial' || s.status === 'lessonDone'
+    (s.status === 'tutorial' && s.tutorialStep < 3) || s.status === 'lessonDone'
       ? 1
       : clamp(s.gate.timer / Math.max(0.001, s.gate.period), 0, 1);
   shared.interactive.value = s.status === 'playing' || s.status === 'tutorial' ? 1 : 0;
+  syncTwistMeta(shared, s);
 }
 
 export function syncBoardGateOnly(shared: BoardSharedValues, s: RunState): void {
@@ -77,6 +102,22 @@ export function syncBoardGateOnly(shared: BoardSharedValues, s: RunState): void 
   shared.aligned0.value = s.gate.aligned[0] ? 1 : 0;
   shared.aligned1.value = s.gate.aligned[1] ? 1 : 0;
   shared.aligned2.value = s.gate.aligned[2] ? 1 : 0;
+  shared.lockProgress.value = clamp(s.gate.lockHold / LOCK_HOLD_SECONDS, 0, 1);
+  syncTwistMeta(shared, s);
+}
+
+export function syncBoardDynamicFrame(shared: BoardSharedValues, s: RunState): void {
+  shared.target0.value = s.gate.target[0];
+  shared.target1.value = s.gate.target[1];
+  shared.target2.value = s.gate.target[2];
+  shared.aligned0.value = s.gate.aligned[0] ? 1 : 0;
+  shared.aligned1.value = s.gate.aligned[1] ? 1 : 0;
+  shared.aligned2.value = s.gate.aligned[2] ? 1 : 0;
+  shared.lockProgress.value = clamp(s.gate.lockHold / LOCK_HOLD_SECONDS, 0, 1);
+  shared.timerFraction.value =
+    s.status === 'tutorial' && s.tutorialStep < 3
+      ? 1
+      : clamp(s.gate.timer / Math.max(0.001, s.gate.period), 0, 1);
 }
 
 export function syncBoardPrefs(

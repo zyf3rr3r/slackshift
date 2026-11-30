@@ -108,10 +108,10 @@ export function collectionNameForMode(mode: Mode): string {
 export function maxPossibleScoreForClears(clears: number): number {
   const safe = Math.floor(clears);
   if (safe <= 0) return 0;
-  if (safe < 10) {
-    return safe * 20 + Math.floor((safe * (safe - 1)) / 2);
+  if (safe <= 4) {
+    return safe * 40;
   }
-  return safe * 30 - 55;
+  return safe * 155;
 }
 
 export function isValidScoreSubmission(sub: {
@@ -142,7 +142,8 @@ export function isValidScoreSubmission(sub: {
     return false;
   }
 
-  if (misses < 0 || (sub.mode === 'practice' ? misses > MAX_CLEARS : misses > 3)) {
+  const maxMisses = sub.mode === 'practice' ? MAX_CLEARS : 4 + Math.floor(clears / 2);
+  if (misses < 0 || misses > maxMisses) {
     return false;
   }
 
@@ -151,7 +152,8 @@ export function isValidScoreSubmission(sub: {
   }
 
   const attempts = clears + misses;
-  if (attempts <= 0 || elapsed < attempts * 1.7 || elapsed > MAX_ELAPSED_SECONDS) {
+  const minElapsed = clears * 0.4 + misses * 1.7;
+  if (attempts <= 0 || elapsed < minElapsed || elapsed > MAX_ELAPSED_SECONDS) {
     return false;
   }
 
@@ -289,7 +291,35 @@ export class FirebaseLeaderboardService {
     return isLeaderboardConfigured(this.config);
   }
 
-  private async buildHeaders(base: Record<string, string>): Promise<Record<string, string>> {
+  getConfig(): FirebaseConfig {
+    return this.config;
+  }
+
+  async performRequest(url: string, init: RequestInit): Promise<Response> {
+    return fetchWithTimeout(this.fetchImpl, url, init);
+  }
+
+  async recoverSession(
+    session: FirebaseSession | null,
+    nowMs: number = Date.now(),
+  ): Promise<FirebaseSession | null> {
+    if (!this.isConfigured()) {
+      return null;
+    }
+    const refreshed = session?.refreshToken
+      ? await this.refreshIdToken(session.refreshToken, nowMs)
+      : null;
+    if (refreshed) {
+      return refreshed;
+    }
+    try {
+      return await this.signUpAnonymously(nowMs);
+    } catch {
+      return null;
+    }
+  }
+
+  async buildHeaders(base: Record<string, string>): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       ...base,
       'X-Goog-Api-Key': this.config.apiKey,

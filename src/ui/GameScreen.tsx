@@ -3,7 +3,8 @@ import { StyleSheet, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
-  TUTORIAL_HINTS,
+  LANE_LABELS,
+  TUTORIAL_STEPS,
   clamp,
   formatDuration,
   type LaneIndex,
@@ -12,7 +13,7 @@ import {
   type RunState,
 } from '../engine';
 import type { BoardSharedValues, Particle } from '../runtime';
-import { SPACING, TYPE, type ThemeId, type ThemePalette } from '../theme';
+import { RADII, SPACING, TYPE, type ThemeId, type ThemePalette } from '../theme';
 import { CraftButton } from './Button';
 import { InteractiveBoard } from './InteractiveBoard';
 
@@ -30,10 +31,36 @@ export interface GameScreenProps {
   readonly cancelToken: number;
   readonly onGoHome: () => void;
   readonly onPause: () => void;
+  readonly onSkipTutorial?: () => void;
   readonly onRopeTickAudio: () => void;
   readonly onLaneAligned: (lane: LaneIndex, lengths: RopeLengths) => void;
   readonly onCommitLengths: (lengths: RopeLengths) => void;
   readonly onMovePair: (pairIndex: PairIndex, delta: number) => void;
+  readonly onClampedBlocked?: (lane: LaneIndex) => void;
+  readonly onTutorialProgress?: (lengths: RopeLengths) => void;
+}
+
+function getTwistBadge(state: RunState): { label: string; colorKey: 'accent' | 'warn' } | null {
+  if (state.status !== 'playing') return null;
+  if (state.gate.twist === 'golden' && state.gate.goldenLane !== null) {
+    return {
+      label: `GOLD ${LANE_LABELS[state.gate.goldenLane]}`,
+      colorKey: 'accent',
+    };
+  }
+  if (state.gate.twist === 'clamped' && state.gate.clampedLane !== null) {
+    return {
+      label: `CLAMPED ${LANE_LABELS[state.gate.clampedLane]}`,
+      colorKey: 'warn',
+    };
+  }
+  if (state.gate.twist === 'drifting') {
+    return {
+      label: 'DRIFTING',
+      colorKey: 'accent',
+    };
+  }
+  return null;
 }
 
 export const GameScreen: React.FC<GameScreenProps> = memo(function GameScreen({
@@ -50,53 +77,71 @@ export const GameScreen: React.FC<GameScreenProps> = memo(function GameScreen({
   cancelToken,
   onGoHome,
   onPause,
+  onSkipTutorial,
   onRopeTickAudio,
   onLaneAligned,
   onCommitLengths,
   onMovePair,
+  onClampedBlocked,
+  onTutorialProgress,
 }) {
     const insets = useSafeAreaInsets();
     const isTutorial = state.status === 'tutorial' || state.status === 'lessonDone';
     const isInteractive = state.status === 'playing' || state.status === 'tutorial';
+    const isTimedTutorial = isTutorial && state.tutorialStep >= 3;
 
-    const fraction = isTutorial
-      ? 1
-      : clamp(state.gate.timer / Math.max(0.001, state.gate.period), 0, 1);
-    const isLowTime = !isTutorial && fraction < 0.25;
+    const fraction =
+      isTutorial && !isTimedTutorial
+        ? 1
+        : clamp(state.gate.timer / Math.max(0.001, state.gate.period), 0, 1);
+    const isLowTime = (!isTutorial || isTimedTutorial) && fraction < 0.25;
 
     const timerFillStyle = useAnimatedStyle(() => {
-      const pct = isTutorial ? 1 : Math.max(0, Math.min(1, shared.timerFraction.value));
+      const untimed = shared.tutorialStep.value >= 0 && shared.tutorialStep.value < 3;
+      const pct = untimed ? 1 : Math.max(0, Math.min(1, shared.timerFraction.value));
       return {
         width: `${pct * 100}%`,
-        backgroundColor: !isTutorial && pct < 0.25 ? palette.warn : palette.accent,
+        backgroundColor: !untimed && pct < 0.25 ? palette.warn : palette.accent,
       };
-    }, [isTutorial, palette.warn, palette.accent, shared.timerFraction]);
+    }, [palette.warn, palette.accent, shared.timerFraction, shared.tutorialStep]);
 
     const displayBest = Math.max(state.score, bestScore);
     const modeHeading = isTutorial ? 'LESSON' : 'SCORE';
-    const rightLabel = isTutorial ? 'PROGRESS' : 'LIVES';
+    const rightLabel = isTutorial ? 'STEP' : 'LIVES';
 
     const livesDisplay = isTutorial
-      ? `${state.tutorialStep}/3`
+      ? `${Math.min(4, state.tutorialStep + 1)}/4`
       : `${'●'.repeat(Math.max(0, state.lives))}${'○'.repeat(Math.max(0, 3 - state.lives))}`;
 
     const livesA11y = isTutorial
-      ? `Lesson progress ${state.tutorialStep} of 3`
+      ? `Lesson step ${Math.min(4, state.tutorialStep + 1)} of 4`
       : `${state.lives} of 3 lives remaining`;
 
     const gateLabel = isTutorial
-      ? `Lesson ${Math.min(3, state.tutorialStep + 1)}`
+      ? isTimedTutorial
+        ? 'Timed try'
+        : 'Untimed'
       : `Gate ${String(state.gate.number).padStart(2, '0')}`;
 
-    const secondsText = isTutorial
-      ? 'Untimed'
-      : `${Math.max(0, state.gate.timer).toFixed(1)}s`;
+    const secondsText =
+      isTutorial && !isTimedTutorial
+        ? 'Practice'
+        : `${Math.max(0, state.gate.timer).toFixed(1)}s`;
+
+    const twistBadge = getTwistBadge(state);
+    const activeTutorialStep = TUTORIAL_STEPS[Math.min(3, Math.max(0, state.tutorialStep))]!;
 
     const hintText = isTutorial
-      ? TUTORIAL_HINTS[Math.min(2, state.tutorialStep)] ?? TUTORIAL_HINTS[2]
+      ? ''
       : state.flash
         ? state.flash.text
-        : 'Drag any lane vertically · align all three';
+        : state.gate.clampedLane !== null
+          ? `Lane ${LANE_LABELS[state.gate.clampedLane]} is clamped — drag another lane or strip`
+          : state.gate.goldenLane !== null
+            ? `Hit the gold center on ${LANE_LABELS[state.gate.goldenLane]} for 2× points & +1 life`
+            : state.gate.drift
+              ? 'Track the drifting targets and hold green to lock'
+              : 'Align all three weights and hold briefly to snap-clear';
 
     return (
       <View
@@ -174,10 +219,68 @@ export const GameScreen: React.FC<GameScreenProps> = memo(function GameScreen({
             </View>
           </View>
 
+          {isTutorial ? (
+            <View
+              testID="tutorial-guide-card"
+              style={[
+                styles.tutorialCard,
+                { backgroundColor: palette.paper, borderColor: palette.accent },
+              ]}
+            >
+              <View style={styles.tutorialCopy}>
+                <Text style={[TYPE.hudLabel, { color: palette.accent }]}>
+                  STEP {Math.min(4, state.tutorialStep + 1)} OF 4
+                </Text>
+                <Text style={[TYPE.button, { color: palette.ink }]}>
+                  {activeTutorialStep.title}
+                </Text>
+                <Text style={[TYPE.caption, { color: palette.muted }]}>
+                  {activeTutorialStep.body}
+                </Text>
+              </View>
+              {onSkipTutorial ? (
+                <CraftButton
+                  testID="tutorial-skip-btn"
+                  label="Skip"
+                  variant="quiet"
+                  compact
+                  palette={palette}
+                  reducedMotion={reducedMotion}
+                  onPress={onSkipTutorial}
+                  accessibilityLabel="Skip tutorial and start run"
+                />
+              ) : null}
+            </View>
+          ) : null}
+
           <View style={styles.clockRow}>
             <Text style={[TYPE.caption, styles.tabular, { color: palette.muted }]}>
               {gateLabel}
             </Text>
+            {twistBadge ? (
+              <View
+                style={[
+                  styles.twistPill,
+                  {
+                    backgroundColor: palette.paper,
+                    borderColor:
+                      twistBadge.colorKey === 'warn' ? palette.warn : palette.accent,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    TYPE.hudLabel,
+                    {
+                      color:
+                        twistBadge.colorKey === 'warn' ? palette.warn : palette.accent,
+                    },
+                  ]}
+                >
+                  {twistBadge.label}
+                </Text>
+              </View>
+            ) : null}
             <View
               accessible
               accessibilityRole="progressbar"
@@ -199,22 +302,43 @@ export const GameScreen: React.FC<GameScreenProps> = memo(function GameScreen({
             </Text>
           </View>
 
-          <InteractiveBoard
-            palette={palette}
-            themeId={themeId}
-            shared={shared}
-            interactive={isInteractive}
-            stripsEnabled={stripsEnabled}
-            highContrast={highContrast}
-            reducedMotion={reducedMotion}
-            isTutorial={isTutorial}
-            flash={state.flash}
-            particles={particles}
-            cancelToken={cancelToken}
-            onRopeTickAudio={onRopeTickAudio}
-            onLaneAligned={onLaneAligned}
-            onCommitLengths={onCommitLengths}
-          />
+          <View style={styles.boardWrap}>
+            <InteractiveBoard
+              palette={palette}
+              themeId={themeId}
+              shared={shared}
+              interactive={isInteractive}
+              stripsEnabled={stripsEnabled}
+              highContrast={highContrast}
+              reducedMotion={reducedMotion}
+              isTutorial={isTutorial}
+              flash={state.flash}
+              particles={particles}
+              cancelToken={cancelToken}
+              onRopeTickAudio={onRopeTickAudio}
+              onLaneAligned={onLaneAligned}
+              onCommitLengths={onCommitLengths}
+              onClampedBlocked={onClampedBlocked}
+              onTutorialProgress={onTutorialProgress}
+            />
+
+            {!isTutorial && state.twistBanner ? (
+              <View
+                pointerEvents="none"
+                style={[
+                  styles.twistBanner,
+                  { backgroundColor: palette.paper, borderColor: palette.accent },
+                ]}
+              >
+                <Text style={[TYPE.hudLabel, { color: palette.accent }]}>
+                  {state.twistBanner.title}
+                </Text>
+                <Text style={[TYPE.caption, { color: palette.ink }]}>
+                  {state.twistBanner.subtitle}
+                </Text>
+              </View>
+            ) : null}
+          </View>
 
           {stepButtonsEnabled ? (
             <View style={styles.stepRow}>
@@ -270,31 +394,46 @@ export const GameScreen: React.FC<GameScreenProps> = memo(function GameScreen({
               Shared rope{' '}
               <Text style={[styles.bold, { color: palette.ink }]}>300 / 300</Text>
             </Text>
-            <Text style={[TYPE.caption, styles.tabular, { color: palette.muted }]}>
-              Combo ×{state.combo}
-            </Text>
+            {state.overdrive ? (
+              <View
+                style={[
+                  styles.overdrivePill,
+                  { backgroundColor: palette.accent },
+                ]}
+              >
+                <Text style={[TYPE.hudLabel, { color: palette.onAccent }]}>
+                  OVERDRIVE ×2 · {state.combo} STREAK
+                </Text>
+              </View>
+            ) : (
+              <Text style={[TYPE.caption, styles.tabular, { color: palette.muted }]}>
+                Combo ×{state.combo}
+              </Text>
+            )}
             <Text style={[TYPE.caption, styles.tabular, { color: palette.muted }]}>
               {formatDuration(state.elapsed)}
             </Text>
           </View>
 
-          <Text
-            numberOfLines={2}
-            style={[
-              TYPE.caption,
-              styles.hint,
-              {
-                color:
-                  !isTutorial && state.flash
-                    ? state.flash.good
-                      ? palette.accent
-                      : palette.miss
-                    : palette.muted,
-              },
-            ]}
-          >
-            {hintText}
-          </Text>
+          {hintText ? (
+            <Text
+              numberOfLines={2}
+              style={[
+                TYPE.caption,
+                styles.hint,
+                {
+                  color:
+                    !isTutorial && state.flash
+                      ? state.flash.good
+                        ? palette.accent
+                        : palette.miss
+                      : palette.muted,
+                },
+              ]}
+            >
+              {hintText}
+            </Text>
+          ) : null}
         </View>
       </View>
     );
@@ -334,10 +473,29 @@ const styles = StyleSheet.create({
   livesDots: {
     letterSpacing: 3,
   },
-  clockRow: {
+  tutorialCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    borderWidth: 1.5,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  tutorialCopy: {
+    flex: 1,
+    gap: 2,
+  },
+  clockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  twistPill: {
+    borderWidth: 1,
+    borderRadius: RADII.sm,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
   },
   track: {
     flex: 1,
@@ -351,8 +509,29 @@ const styles = StyleSheet.create({
   },
   secondsLabel: {
     fontWeight: '700',
-    minWidth: 42,
+    minWidth: 48,
     textAlign: 'right',
+  },
+  boardWrap: {
+    flex: 1,
+    minHeight: 0,
+    position: 'relative',
+  },
+  twistBanner: {
+    position: 'absolute',
+    top: 38,
+    left: 16,
+    right: 16,
+    borderWidth: 1.5,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 2,
+    elevation: 4,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.16,
+    shadowRadius: 8,
   },
   stepRow: {
     flexDirection: 'row',
@@ -366,6 +545,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+  },
+  overdrivePill: {
+    borderRadius: RADII.sm,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   bold: {
     fontWeight: '700',

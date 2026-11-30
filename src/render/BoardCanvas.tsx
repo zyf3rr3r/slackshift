@@ -1,4 +1,4 @@
-import React, { memo, useMemo } from 'react';
+import React, { memo, useEffect, useMemo } from 'react';
 import {
   Canvas,
   Circle,
@@ -13,11 +13,20 @@ import {
   Text as SkText,
   vec,
 } from '@shopify/react-native-skia';
-import { useDerivedValue, type SharedValue } from 'react-native-reanimated';
+import {
+  Easing,
+  cancelAnimation,
+  useDerivedValue,
+  useSharedValue,
+  withRepeat,
+  withTiming,
+  type SharedValue,
+} from 'react-native-reanimated';
 import {
   BOARD_HEIGHT,
   BOARD_WIDTH,
   BOB_Y_SCALE,
+  GOLDEN_PIN_FRACTION,
   LANE_LABELS,
   LANE_X,
   bobY,
@@ -54,12 +63,17 @@ export interface BoardCanvasProps {
 const ROPE_DASH = [2, 3];
 const ROPE_BRAID_DASH = [1.5, 3.5];
 const TARGET_DASH = [3, 3];
+const GOLD_COLOR = '#d49422';
+const CLAMP_COLOR = '#b86828';
 
 export interface PulleyWheelProps {
+  readonly laneIndex?: 0 | 1 | 2;
   readonly cx: number;
   readonly cy: number;
   readonly radius: number;
   readonly lenSv: SharedValue<number>;
+  readonly clampedLaneSv?: SharedValue<number>;
+  readonly tutorialStepSv?: SharedValue<number>;
   readonly reducedMotionSv: SharedValue<number>;
   readonly angleOffset: number;
   readonly angleFactor: number;
@@ -68,10 +82,13 @@ export interface PulleyWheelProps {
 }
 
 export const PulleyWheel: React.FC<PulleyWheelProps> = memo(function PulleyWheel({
+  laneIndex = 0,
   cx,
   cy,
   radius,
   lenSv,
+  clampedLaneSv,
+  tutorialStepSv,
   reducedMotionSv,
   angleOffset,
   angleFactor,
@@ -85,6 +102,14 @@ export const PulleyWheel: React.FC<PulleyWheelProps> = memo(function PulleyWheel
         rotate: reducedMotionSv.value ? 0 : (lenSv.value - angleOffset) * angleFactor,
       },
     ]);
+    const clampedOpacity = useDerivedValue(() =>
+      clampedLaneSv &&
+      tutorialStepSv &&
+      clampedLaneSv.value === laneIndex &&
+      tutorialStepSv.value < 0
+        ? 1
+        : 0,
+    );
 
     return (
       <Group>
@@ -129,6 +154,34 @@ export const PulleyWheel: React.FC<PulleyWheelProps> = memo(function PulleyWheel
           strokeWidth={1}
         />
         <Circle cx={cx - 1} cy={cy - 1} r={radius * 0.08} color={palette.metal[0]} />
+
+        {/* Brass clamp collar & lock pin when this pulley is clamped */}
+        <Group opacity={clampedOpacity}>
+          <Circle
+            cx={cx}
+            cy={cy}
+            r={radius + 4}
+            color={CLAMP_COLOR}
+            style="stroke"
+            strokeWidth={2.6}
+          />
+          <Line
+            p1={vec(cx - 8, cy - 8)}
+            p2={vec(cx + 8, cy + 8)}
+            color={CLAMP_COLOR}
+            style="stroke"
+            strokeWidth={3}
+            strokeCap="round"
+          />
+          <Line
+            p1={vec(cx + 8, cy - 8)}
+            p2={vec(cx - 8, cy + 8)}
+            color={CLAMP_COLOR}
+            style="stroke"
+            strokeWidth={3}
+            strokeCap="round"
+          />
+        </Group>
       </Group>
     );
   });
@@ -140,6 +193,13 @@ interface LaneActorProps {
   readonly bandSv: SharedValue<number>;
   readonly alignedSv: SharedValue<number>;
   readonly activeLaneSv: SharedValue<number>;
+  readonly lockProgressSv: SharedValue<number>;
+  readonly goldenLaneSv: SharedValue<number>;
+  readonly clampedLaneSv: SharedValue<number>;
+  readonly driftLaneASv: SharedValue<number>;
+  readonly driftLaneBSv: SharedValue<number>;
+  readonly tutorialStepSv: SharedValue<number>;
+  readonly coachPhaseSv: SharedValue<number>;
   readonly palette: ThemePalette;
   readonly targetColor: string;
   readonly weightDeep: string;
@@ -156,6 +216,13 @@ const LaneActor: React.FC<LaneActorProps> = memo(function LaneActor({
   bandSv,
   alignedSv,
   activeLaneSv,
+  lockProgressSv,
+  goldenLaneSv,
+  clampedLaneSv,
+  driftLaneASv,
+  driftLaneBSv,
+  tutorialStepSv,
+  coachPhaseSv,
   palette,
   targetColor,
   weightDeep,
@@ -189,6 +256,36 @@ const LaneActor: React.FC<LaneActorProps> = memo(function LaneActor({
     const zoneStrokeWidth = useDerivedValue(() => (alignedSv.value === 1 ? 2 : 1));
     const centerLineP1 = useDerivedValue(() => vec(x - 34, bobY(targetSv.value)));
     const centerLineP2 = useDerivedValue(() => vec(x + 34, bobY(targetSv.value)));
+
+    // Golden bullseye zone (Gates 5+)
+    const goldenOpacity = useDerivedValue(() =>
+      goldenLaneSv.value === index && tutorialStepSv.value < 0 ? 1 : 0,
+    );
+    const goldenTop = useDerivedValue(() => {
+      const ty = bobY(targetSv.value);
+      const half = Math.max(4, bandSv.value * GOLDEN_PIN_FRACTION) * BOB_Y_SCALE;
+      return Math.max(72, ty - half);
+    });
+    const goldenHeight = useDerivedValue(() => {
+      const ty = bobY(targetSv.value);
+      const half = Math.max(4, bandSv.value * GOLDEN_PIN_FRACTION) * BOB_Y_SCALE;
+      return Math.max(4, Math.min(426, ty + half) - Math.max(72, ty - half));
+    });
+
+    // Drifting gate side-rail indicators (Gates 12+)
+    const driftRailOpacity = useDerivedValue(() =>
+      (driftLaneASv.value === index || driftLaneBSv.value === index) && tutorialStepSv.value < 0
+        ? 0.85
+        : 0,
+    );
+    const driftLeftP1 = useDerivedValue(() => vec(x - 42, Math.max(70, zoneTop.value - 8)));
+    const driftLeftP2 = useDerivedValue(() =>
+      vec(x - 42, Math.min(428, zoneTop.value + zoneHeight.value + 8)),
+    );
+    const driftRightP1 = useDerivedValue(() => vec(x + 42, Math.max(70, zoneTop.value - 8)));
+    const driftRightP2 = useDerivedValue(() =>
+      vec(x + 42, Math.min(428, zoneTop.value + zoneHeight.value + 8)),
+    );
 
     // Direction arrow visibility & position
     const downArrowOpacity = useDerivedValue(() =>
@@ -224,13 +321,25 @@ const LaneActor: React.FC<LaneActorProps> = memo(function LaneActor({
     const ropeBraidEnd = useDerivedValue(() => vec(x + 0.8, bobY(lenSv.value) - 18));
     const ropePhase = useDerivedValue(() => lenSv.value);
 
-    // Bob transform & text
+    // Bob transform & rings
     const bobTransform = useDerivedValue(() => [{ translateY: bobY(lenSv.value) }]);
     const activeRingOpacity = useDerivedValue(() =>
       activeLaneSv.value === index && alignedSv.value === 0 ? 1 : 0,
     );
     const alignedRingOpacity = useDerivedValue(() => (alignedSv.value === 1 ? 1 : 0));
+    const alignedRingWidth = useDerivedValue(() => 2 + lockProgressSv.value * 2.6);
+    const clampedWeightOpacity = useDerivedValue(() =>
+      clampedLaneSv.value === index && tutorialStepSv.value < 0 ? 1 : 0,
+    );
     const checkOpacity = useDerivedValue(() => (alignedSv.value === 1 ? 1 : 0));
+
+    // Step 0 tutorial ghost pulse ring on Lane A
+    const coachRingOpacity = useDerivedValue(() =>
+      index === 0 && tutorialStepSv.value === 0
+        ? 0.45 + 0.5 * Math.sin(coachPhaseSv.value * Math.PI * 2)
+        : 0,
+    );
+
     const bobLabelText = useDerivedValue(() => String(Math.round(lenSv.value)));
     const bobLabelX = useDerivedValue(() => {
       const rounded = Math.max(0, Math.min(200, Math.round(lenSv.value)));
@@ -263,6 +372,39 @@ const LaneActor: React.FC<LaneActorProps> = memo(function LaneActor({
         <Line p1={centerLineP1} p2={centerLineP2} color={targetColor} strokeWidth={1}>
           <DashPathEffect intervals={TARGET_DASH} />
         </Line>
+
+        {/* Golden inner bullseye (Gates 5+) */}
+        <Group opacity={goldenOpacity}>
+          <RoundedRect
+            x={x - 35}
+            y={goldenTop}
+            width={70}
+            height={goldenHeight}
+            r={4}
+            color={GOLD_COLOR}
+            opacity={0.34}
+          />
+          <RoundedRect
+            x={x - 35}
+            y={goldenTop}
+            width={70}
+            height={goldenHeight}
+            r={4}
+            color={GOLD_COLOR}
+            style="stroke"
+            strokeWidth={1.6}
+          />
+        </Group>
+
+        {/* Drifting lane rails (Gates 12+) */}
+        <Group opacity={driftRailOpacity}>
+          <Line p1={driftLeftP1} p2={driftLeftP2} color={palette.accent} strokeWidth={1.5}>
+            <DashPathEffect intervals={[3, 4]} />
+          </Line>
+          <Line p1={driftRightP1} p2={driftRightP2} color={palette.accent} strokeWidth={1.5}>
+            <DashPathEffect intervals={[3, 4]} />
+          </Line>
+        </Group>
 
         {/* Directional cue arrows (color-independent) */}
         <Group transform={arrowTransform}>
@@ -297,7 +439,7 @@ const LaneActor: React.FC<LaneActorProps> = memo(function LaneActor({
           />
         )}
 
-        {/* Vertical braided rope (GPU-animated dash phase, zero per-frame SkPath alloc) */}
+        {/* Vertical braided rope (GPU-animated dash phase) */}
         <Line
           p1={vec(x + 2, 56)}
           p2={ropeShadowEnd}
@@ -397,8 +539,34 @@ const LaneActor: React.FC<LaneActorProps> = memo(function LaneActor({
             r={12}
             color={targetColor}
             style="stroke"
-            strokeWidth={2}
+            strokeWidth={alignedRingWidth}
             opacity={alignedRingOpacity}
+          />
+          {/* Clamped weight collar */}
+          <RoundedRect
+            x={x - bobW / 2 - 5}
+            y={-bobH / 2 - 5}
+            width={bobW + 10}
+            height={bobH + 10}
+            r={13}
+            color={CLAMP_COLOR}
+            style="stroke"
+            strokeWidth={2}
+            opacity={clampedWeightOpacity}
+          >
+            <DashPathEffect intervals={[5, 4]} />
+          </RoundedRect>
+          {/* Tutorial Step 0 highlight pulse on weight A */}
+          <RoundedRect
+            x={x - bobW / 2 - 6}
+            y={-bobH / 2 - 6}
+            width={bobW + 12}
+            height={bobH + 12}
+            r={14}
+            color={palette.accent}
+            style="stroke"
+            strokeWidth={2.4}
+            opacity={coachRingOpacity}
           />
 
           {fonts.weightValue && (
@@ -444,6 +612,8 @@ interface TransferStripProps {
   readonly fonts: BoardFonts;
   readonly activePairSv: SharedValue<number>;
   readonly pairDragOffsetSv: SharedValue<number>;
+  readonly tutorialStepSv: SharedValue<number>;
+  readonly coachPhaseSv: SharedValue<number>;
 }
 
 const TransferStrip: React.FC<TransferStripProps> = memo(function TransferStrip({
@@ -452,6 +622,8 @@ const TransferStrip: React.FC<TransferStripProps> = memo(function TransferStrip(
   fonts,
   activePairSv,
   pairDragOffsetSv,
+  tutorialStepSv,
+  coachPhaseSv,
 }) {
     const sx = 20 + index * 164;
     const label = index === 0 ? 'A ↔ B' : 'B ↔ C';
@@ -462,6 +634,17 @@ const TransferStrip: React.FC<TransferStripProps> = memo(function TransferStrip(
       return sx + 78 + dx;
     });
     const activeBorderOpacity = useDerivedValue(() => (activePairSv.value === index ? 1 : 0));
+
+    // Tutorial Step 1 animated B <-> C strip cue
+    const coachStripOpacity = useDerivedValue(() =>
+      index === 1 && tutorialStepSv.value === 1
+        ? 0.55 + 0.45 * Math.sin(coachPhaseSv.value * Math.PI * 2)
+        : 0,
+    );
+    const coachThumbCx = useDerivedValue(() => {
+      const t = 0.5 - 0.5 * Math.cos(coachPhaseSv.value * Math.PI * 2);
+      return sx + 78 + (t * 2 - 1) * 32;
+    });
 
     return (
       <Group>
@@ -475,6 +658,17 @@ const TransferStrip: React.FC<TransferStripProps> = memo(function TransferStrip(
           color={palette.line}
           style="stroke"
           strokeWidth={1}
+        />
+        <RoundedRect
+          x={sx}
+          y={452}
+          width={156}
+          height={45}
+          r={10}
+          color={palette.accent}
+          style="stroke"
+          strokeWidth={2.2}
+          opacity={coachStripOpacity}
         />
         <RoundedRect
           x={sx}
@@ -503,6 +697,7 @@ const TransferStrip: React.FC<TransferStripProps> = memo(function TransferStrip(
           strokeWidth={3}
           strokeCap="round"
         />
+        <Circle cx={coachThumbCx} cy={482} r={11} color={palette.accent} opacity={coachStripOpacity} />
         <Circle cx={thumbCx} cy={482} r={8} color={palette.metal[1]} />
         <Circle
           cx={thumbCx}
@@ -540,7 +735,38 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = memo(function BoardCanvas
     const targetColor = highContrast ? palette.targetHighContrast : palette.target;
     const weightDeep = highContrast ? palette.weightDeepHighContrast : palette.weight[2];
 
+    const coachPhase = useSharedValue(0);
+    useEffect(() => {
+      if (isTutorial && !reducedMotion) {
+        coachPhase.value = 0;
+        coachPhase.value = withRepeat(
+          withTiming(1, { duration: 1350, easing: Easing.inOut(Easing.ease) }),
+          -1,
+          false,
+        );
+      } else {
+        cancelAnimation(coachPhase);
+        coachPhase.value = 0.5;
+      }
+      return () => {
+        cancelAnimation(coachPhase);
+      };
+    }, [isTutorial, reducedMotion, coachPhase]);
+
     const horizPhase = useDerivedValue(() => shared.len0.value - shared.len2.value);
+    const overdriveOpacity = useDerivedValue(() => (shared.overdrive.value === 1 ? 0.36 : 0));
+    const lockBarOpacity = useDerivedValue(() => (shared.lockProgress.value > 0.01 ? 1 : 0));
+    const lockBarWidth = useDerivedValue(() => Math.max(0, 320 * shared.lockProgress.value));
+
+    // Step 0 animated ghost dot gliding down Lane A
+    const step0GhostOpacity = useDerivedValue(() =>
+      shared.tutorialStep.value === 0 ? 0.78 * (1 - coachPhase.value * 0.45) : 0,
+    );
+    const step0GhostY = useDerivedValue(() => {
+      const startY = bobY(shared.len0.value) + 22;
+      const endY = bobY(shared.target0.value);
+      return startY + (endY - startY) * coachPhase.value;
+    });
 
     const lenSvs = [shared.len0, shared.len1, shared.len2] as const;
     const targetSvs = [shared.target0, shared.target1, shared.target2] as const;
@@ -609,6 +835,13 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = memo(function BoardCanvas
               bandSv={shared.band}
               alignedSv={alignedSvs[i]}
               activeLaneSv={shared.activeLane}
+              lockProgressSv={shared.lockProgress}
+              goldenLaneSv={shared.goldenLane}
+              clampedLaneSv={shared.clampedLane}
+              driftLaneASv={shared.driftLaneA}
+              driftLaneBSv={shared.driftLaneB}
+              tutorialStepSv={shared.tutorialStep}
+              coachPhaseSv={coachPhase}
               palette={palette}
               targetColor={targetColor}
               weightDeep={weightDeep}
@@ -619,7 +852,20 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = memo(function BoardCanvas
             />
           ))}
 
-          {/* Top machined metal beam + horizontal rope + 3 rotating 5-spoke pulleys */}
+          {/* Tutorial Step 0 ghost drag indicator in Lane A */}
+          <Group opacity={step0GhostOpacity}>
+            <Circle cx={LANE_X[0]} cy={step0GhostY} r={12} color={palette.accent} opacity={0.28} />
+            <Circle
+              cx={LANE_X[0]}
+              cy={step0GhostY}
+              r={8}
+              color={palette.accent}
+              style="stroke"
+              strokeWidth={2}
+            />
+          </Group>
+
+          {/* Top machined metal beam + lock-in progress bar + overdrive halo + pulleys */}
           <RoundedRect x={19} y={35} width={322} height={29} r={9} color={palette.metal[2]} />
           <RoundedRect x={20} y={35} width={320} height={23} r={8}>
             <LinearGradient
@@ -628,6 +874,23 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = memo(function BoardCanvas
               colors={[palette.metal[0], palette.metal[1]]}
             />
           </RoundedRect>
+          <RoundedRect
+            x={20}
+            y={59}
+            width={lockBarWidth}
+            height={4}
+            r={2}
+            color={palette.accent}
+            opacity={lockBarOpacity}
+          />
+          <Line
+            p1={vec(67, 45)}
+            p2={vec(293, 45)}
+            color={palette.accent}
+            strokeWidth={11}
+            strokeCap="round"
+            opacity={overdriveOpacity}
+          />
           <Line
             p1={vec(67, 47)}
             p2={vec(293, 47)}
@@ -655,10 +918,13 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = memo(function BoardCanvas
           {([0, 1, 2] as const).map((i) => (
             <PulleyWheel
               key={`pulley-${i}`}
+              laneIndex={i}
               cx={LANE_X[i]!}
               cy={54}
               radius={18}
               lenSv={lenSvs[i]}
+              clampedLaneSv={shared.clampedLane}
+              tutorialStepSv={shared.tutorialStep}
               reducedMotionSv={shared.reducedMotion}
               angleOffset={100}
               angleFactor={0.12}
@@ -667,7 +933,7 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = memo(function BoardCanvas
             />
           ))}
 
-          {/* Optional horizontal rope transfer strips */}
+          {/* Horizontal rope transfer strips (always visible during interactive tutorial) */}
           {stripsEnabled ? (
             ([0, 1] as const).map((i) => (
               <TransferStrip
@@ -677,6 +943,8 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = memo(function BoardCanvas
                 fonts={fonts}
                 activePairSv={shared.activePair}
                 pairDragOffsetSv={shared.pairDragOffset}
+                tutorialStepSv={shared.tutorialStep}
+                coachPhaseSv={coachPhase}
               />
             ))
           ) : (
@@ -704,13 +972,13 @@ export const BoardCanvas: React.FC<BoardCanvasProps> = memo(function BoardCanvas
           ))}
 
           {/* Compact non-obstructing result flash pill */}
-          {flash && !isTutorial && (
+          {flash && (
             <Group>
-              <RoundedRect x={109} y={5} width={142} height={24} r={12} color={palette.paper} />
+              <RoundedRect x={86} y={5} width={188} height={24} r={12} color={palette.paper} />
               <RoundedRect
-                x={109}
+                x={86}
                 y={5}
-                width={142}
+                width={188}
                 height={24}
                 r={12}
                 color={palette.line}

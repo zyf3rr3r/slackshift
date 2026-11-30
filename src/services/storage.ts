@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { formatDuration, type Mode } from '../engine';
 import { isThemeId, type ThemeId } from '../theme';
-import type {
-  FirebaseSession,
-  LeaderboardEntry,
-  PendingLeaderboardSubmission,
+import {
+  maxPossibleScoreForClears,
+  type FirebaseSession,
+  type LeaderboardEntry,
+  type PendingLeaderboardSubmission,
 } from './leaderboard';
 
 export const STORAGE_KEY = 'slackshift.native.v1';
@@ -26,6 +27,19 @@ export interface PlayerProfile {
   readonly handle: string;
   readonly leaderboardOptIn: boolean;
   readonly tutorialCompleted: boolean;
+  readonly globalPromptAnswered: boolean;
+  readonly inviteCode: string;
+  readonly redeemedInviteCode: string;
+  readonly verifiedReferralsCount: number;
+  readonly revivesConsumed: number;
+}
+
+export function getAvailableRevives(profile: PlayerProfile): number {
+  const earned =
+    Math.min(20, Math.max(0, Math.floor(profile.verifiedReferralsCount))) +
+    (profile.redeemedInviteCode ? 1 : 0);
+  const used = Math.max(0, Math.floor(profile.revivesConsumed));
+  return Math.max(0, earned - used);
 }
 
 export interface CachedLeaderboard {
@@ -159,6 +173,11 @@ export function createDefaultProfile(): PlayerProfile {
     handle: '',
     leaderboardOptIn: true,
     tutorialCompleted: false,
+    globalPromptAnswered: false,
+    inviteCode: '',
+    redeemedInviteCode: '',
+    verifiedReferralsCount: 0,
+    revivesConsumed: 0,
   };
 }
 
@@ -265,7 +284,7 @@ function validateSubmission(raw: unknown, expectedMode: Mode): PendingLeaderboar
   }
   const clears = safeNonNegativeInt(obj.clears);
   const score = safeNonNegativeInt(obj.score);
-  if (score > clears * 30) {
+  if (score > maxPossibleScoreForClears(clears)) {
     return null;
   }
   return {
@@ -290,7 +309,7 @@ function validateEntry(raw: unknown, expectedMode: Mode): LeaderboardEntry | nul
   }
   const clears = safeNonNegativeInt(obj.clears);
   const score = safeNonNegativeInt(obj.score);
-  if (score > clears * 30) {
+  if (score > maxPossibleScoreForClears(clears)) {
     return null;
   }
   return {
@@ -430,10 +449,28 @@ export function validatePersistedData(
     obj.profile && typeof obj.profile === 'object'
       ? (obj.profile as Record<string, unknown>)
       : null;
+  const loadedHandle =
+    typeof rawProfile?.handle === 'string' ? rawProfile.handle.trim().slice(0, 16) : '';
+  const rawInviteCode =
+    typeof rawProfile?.inviteCode === 'string'
+      ? rawProfile.inviteCode.trim().toUpperCase().slice(0, 6)
+      : '';
+  const rawRedeemed =
+    typeof rawProfile?.redeemedInviteCode === 'string'
+      ? rawProfile.redeemedInviteCode.trim().toUpperCase().slice(0, 6)
+      : '';
   const profile: PlayerProfile = {
-    handle: typeof rawProfile?.handle === 'string' ? rawProfile.handle.trim().slice(0, 16) : '',
+    handle: loadedHandle,
     leaderboardOptIn: safeBoolean(rawProfile?.leaderboardOptIn, true),
     tutorialCompleted: safeBoolean(rawProfile?.tutorialCompleted, records.runs > 0),
+    globalPromptAnswered: safeBoolean(
+      rawProfile?.globalPromptAnswered,
+      loadedHandle.length >= 3,
+    ),
+    inviteCode: /^[A-Z2-9]{6}$/.test(rawInviteCode) ? rawInviteCode : '',
+    redeemedInviteCode: /^[A-Z2-9]{6}$/.test(rawRedeemed) ? rawRedeemed : '',
+    verifiedReferralsCount: Math.min(20, safeNonNegativeInt(rawProfile?.verifiedReferralsCount)),
+    revivesConsumed: safeNonNegativeInt(rawProfile?.revivesConsumed),
   };
 
   const firebaseSession = validateFirebaseSession(obj.firebaseSession);
@@ -656,6 +693,41 @@ export class SlackshiftStorage {
         pendingCheckpoint: null,
       },
       committed: true,
+    };
+  }
+
+  recordRevivedRunDelta(
+    data: PersistedData,
+    delta: {
+      readonly mode: Mode;
+      readonly score: number;
+      readonly extraClears: number;
+      readonly extraMisses: number;
+      readonly extraElapsed: number;
+    },
+  ): PersistedData {
+    const safeScore = safeNonNegativeInt(delta.score);
+    const safeClears = safeNonNegativeInt(delta.extraClears);
+    const safeMisses = safeNonNegativeInt(delta.extraMisses);
+    const safeElapsed = safeNonNegativeFloat(delta.extraElapsed);
+    const totalRunElapsed = safeNonNegativeFloat(
+      data.pendingCheckpoint?.elapsed ?? safeElapsed,
+    );
+
+    return {
+      ...data,
+      records: {
+        ...data.records,
+        activeSeconds: data.records.activeSeconds + safeElapsed,
+        clears: data.records.clears + safeClears,
+        misses: data.records.misses + safeMisses,
+        longestRunSeconds: Math.max(data.records.longestRunSeconds, totalRunElapsed, safeElapsed),
+        best: {
+          ...data.records.best,
+          [delta.mode]: Math.max(data.records.best[delta.mode], safeScore),
+        },
+      },
+      pendingCheckpoint: null,
     };
   }
 

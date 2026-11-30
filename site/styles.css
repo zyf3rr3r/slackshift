@@ -382,6 +382,43 @@ a {
   color: var(--muted);
 }
 
+.invite-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px;
+  background: var(--soft);
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  max-width: 100%;
+}
+
+.invite-banner-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.invite-banner-title {
+  font-size: 0.875rem;
+  color: var(--ink);
+}
+
+.invite-banner-title span {
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  letter-spacing: 0.08em;
+}
+
+.invite-banner-text {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--muted);
+}
+
 .download-sha {
   margin: 0;
   padding: 10px 12px;
