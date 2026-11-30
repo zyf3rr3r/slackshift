@@ -5,6 +5,9 @@ module.exports = {
   roots: ['<rootDir>/__tests__'],
   testMatch: ['**/*.test.ts'],
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json'],
+  moduleNameMapper: {
+    '\\.wav$': '<rootDir>/__tests__/asset-mock.ts',
+  },
   transform: {
     '^.+\\.tsx?$': [
       'ts-jest',

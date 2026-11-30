@@ -12,11 +12,16 @@ export type SoundKind =
   | 'gameOver'
   | 'newBest';
 
+export type BgmTrack = 'menu' | 'play';
 export type MusicContext = 'home' | 'playing' | 'paused' | 'over';
 
 export interface PlayOptions {
   readonly combo?: number;
   readonly nowMs?: number;
+}
+
+export interface MusicContextOptions {
+  readonly restart?: boolean;
 }
 
 const SOUND_SOURCES: Record<SoundKind, number> = {
@@ -32,7 +37,10 @@ const SOUND_SOURCES: Record<SoundKind, number> = {
   newBest: require('../../assets/audio/new-best.wav') as number,
 };
 
-const BGM_SOURCE = require('../../assets/audio/bgm-loop.wav') as number;
+const BGM_SOURCES: Record<BgmTrack, number> = {
+  menu: require('../../assets/audio/bgm-menu.wav') as number,
+  play: require('../../assets/audio/bgm-play.wav') as number,
+};
 
 const POOL_SIZE: Record<SoundKind, number> = {
   start: 1,
@@ -47,11 +55,9 @@ const POOL_SIZE: Record<SoundKind, number> = {
   newBest: 1,
 };
 
-const MUSIC_VOLUME: Record<MusicContext, number> = {
-  home: 0.22,
-  playing: 0.42,
-  paused: 0.18,
-  over: 0.2,
+const TRACK_VOLUME: Record<BgmTrack, number> = {
+  menu: 0.34,
+  play: 0.42,
 };
 
 const ROPE_TICK_THROTTLE_MS = 95;
@@ -62,10 +68,19 @@ interface PooledVoice {
   hasPlayed: boolean;
 }
 
+function desiredTrackForContext(context: MusicContext): BgmTrack | null {
+  if (context === 'home') return 'menu';
+  if (context === 'playing') return 'play';
+  return null;
+}
+
 export class SoundService {
   private pools: Partial<Record<SoundKind, PooledVoice[]>> = {};
   private poolCursor: Partial<Record<SoundKind, number>> = {};
-  private bgmPlayer: AudioPlayer | null = null;
+  private bgmPlayers: Record<BgmTrack, AudioPlayer | null> = { menu: null, play: null };
+  private activeTrack: BgmTrack | null = null;
+  private bgmSeq = 0;
+  private pendingMusicRestart = true;
   private sfxEnabled = true;
   private musicEnabled = true;
   private musicContext: MusicContext = 'home';
@@ -81,18 +96,47 @@ export class SoundService {
   }
 
   setMusicEnabled(enabled: boolean): void {
+    if (this.musicEnabled === enabled) {
+      return;
+    }
     this.musicEnabled = enabled;
-    this.syncBgm();
+    if (enabled) {
+      this.pendingMusicRestart = true;
+    }
+    this.syncBgm(enabled);
   }
 
-  setMusicContext(context: MusicContext): void {
+  setMusicContext(context: MusicContext, options?: MusicContextOptions): void {
+    const contextChanged = this.musicContext !== context;
+    const restart = options?.restart === true;
     this.musicContext = context;
-    this.syncBgm();
+    if (restart) {
+      this.pendingMusicRestart = true;
+    }
+    if (!contextChanged && !restart) {
+      return;
+    }
+    this.syncBgm(restart);
+  }
+
+  restartMusic(context?: MusicContext): void {
+    if (context) {
+      this.musicContext = context;
+    }
+    this.pendingMusicRestart = true;
+    if (!this.initialized) {
+      void this.init();
+      return;
+    }
+    this.syncBgm(true);
   }
 
   setAppActive(active: boolean): void {
+    if (this.appActive === active) {
+      return;
+    }
     this.appActive = active;
-    this.syncBgm();
+    this.syncBgm(false);
   }
 
   unlockFromGesture(): void {
@@ -100,10 +144,14 @@ export class SoundService {
       return;
     }
     if (!this.initialized) {
-      void this.init().then(() => this.syncBgm());
+      void this.init().then(() => {
+        if (!this.disposed && this.musicEnabled && this.appActive) {
+          this.syncBgm(this.pendingMusicRestart);
+        }
+      });
       return;
     }
-    this.syncBgm();
+    this.syncBgm(false);
   }
 
   async init(): Promise<void> {
@@ -152,19 +200,23 @@ export class SoundService {
         }
       });
 
-      try {
-        const bgm = createAudioPlayer(BGM_SOURCE, {
-          keepAudioSessionActive: false,
-        });
-        bgm.loop = true;
-        bgm.volume = MUSIC_VOLUME[this.musicContext];
-        this.bgmPlayer = bgm;
-      } catch {
-        this.bgmPlayer = null;
-      }
+      (['menu', 'play'] as BgmTrack[]).forEach((track) => {
+        try {
+          const player = createAudioPlayer(BGM_SOURCES[track], {
+            keepAudioSessionActive: false,
+          });
+          player.loop = true;
+          player.volume = TRACK_VOLUME[track];
+          this.bgmPlayers[track] = player;
+        } catch {
+          this.bgmPlayers[track] = null;
+        }
+      });
 
       this.initialized = true;
-      this.syncBgm();
+      const shouldForceRestart = this.pendingMusicRestart;
+      this.pendingMusicRestart = false;
+      this.syncBgm(shouldForceRestart);
     })();
 
     return this.initializing;
@@ -192,13 +244,11 @@ export class SoundService {
     if (!this.initialized) {
       void this.init().then(() => {
         this.triggerPoolVoice(kind, combo);
-        this.syncBgm();
       });
       return;
     }
 
     this.triggerPoolVoice(kind, combo);
-    this.syncBgm();
   }
 
   private triggerPoolVoice(kind: SoundKind, combo: number): void {
@@ -248,21 +298,87 @@ export class SoundService {
       .catch(startPlayback);
   }
 
-  private syncBgm(): void {
-    const bgm = this.bgmPlayer;
-    if (!bgm || this.disposed) {
+  private stopAndRewindTrack(track: BgmTrack): void {
+    const player = this.bgmPlayers[track];
+    if (!player) {
       return;
     }
     try {
-      const shouldPlay = this.musicEnabled && this.appActive;
-      bgm.volume = MUSIC_VOLUME[this.musicContext];
-      if (shouldPlay) {
-        if (!bgm.playing) {
-          bgm.play();
-        }
-      } else if (bgm.playing) {
-        bgm.pause();
+      if (player.playing) {
+        player.pause();
       }
+      void player.seekTo(0).catch(() => {});
+    } catch {
+      // Non-fatal if OS rejects focus temporarily.
+    }
+  }
+
+  private syncBgm(forceRestart: boolean): void {
+    if (!this.initialized || this.disposed) {
+      return;
+    }
+
+    const target =
+      this.musicEnabled && this.appActive ? desiredTrackForContext(this.musicContext) : null;
+
+    this.pendingMusicRestart = false;
+
+    if (!target) {
+      this.bgmSeq += 1;
+      this.activeTrack = null;
+      this.stopAndRewindTrack('menu');
+      this.stopAndRewindTrack('play');
+      return;
+    }
+
+    const other: BgmTrack = target === 'menu' ? 'play' : 'menu';
+    this.stopAndRewindTrack(other);
+
+    const player = this.bgmPlayers[target];
+    if (!player) {
+      this.activeTrack = null;
+      return;
+    }
+
+    const needsRestart = forceRestart || this.activeTrack !== target;
+    this.activeTrack = target;
+
+    if (!needsRestart) {
+      try {
+        player.volume = TRACK_VOLUME[target];
+        if (!player.playing) {
+          player.play();
+        }
+      } catch {
+        // Non-fatal if OS rejects focus temporarily.
+      }
+      return;
+    }
+
+    const seq = ++this.bgmSeq;
+    try {
+      if (player.playing) {
+        player.pause();
+      }
+      const begin = () => {
+        if (this.disposed || seq !== this.bgmSeq) {
+          return;
+        }
+        if (!this.musicEnabled || !this.appActive || desiredTrackForContext(this.musicContext) !== target) {
+          return;
+        }
+        try {
+          player.volume = TRACK_VOLUME[target];
+          player.play();
+        } catch {
+          // Non-fatal if OS rejects focus temporarily.
+        }
+      };
+
+      void player
+        .seekTo(0)
+        .then(begin)
+        .catch(begin);
     } catch {
       // Non-fatal if OS rejects focus temporarily.
     }
@@ -270,6 +386,9 @@ export class SoundService {
 
   dispose(): void {
     this.disposed = true;
+    this.bgmSeq += 1;
+    this.activeTrack = null;
+
     Object.values(this.pools).forEach((voices) => {
       voices?.forEach((voice) => {
         try {
@@ -282,13 +401,16 @@ export class SoundService {
     this.pools = {};
     this.poolCursor = {};
 
-    if (this.bgmPlayer) {
-      try {
-        this.bgmPlayer.remove();
-      } catch {
-        // Ignore release errors during teardown.
+    (['menu', 'play'] as BgmTrack[]).forEach((track) => {
+      const player = this.bgmPlayers[track];
+      if (player) {
+        try {
+          player.remove();
+        } catch {
+          // Ignore release errors during teardown.
+        }
+        this.bgmPlayers[track] = null;
       }
-      this.bgmPlayer = null;
-    }
+    });
   }
 }

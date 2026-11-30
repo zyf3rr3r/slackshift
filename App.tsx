@@ -671,6 +671,8 @@ export default function App() {
 
   const startNewRun = useCallback(
     (mode: Mode, isRetry: boolean) => {
+      services.sound.unlockFromGesture();
+      services.sound.restartMusic('playing');
       setOverlay('none');
       setReturnToPauseOnSettingsClose(false);
       particlesRef.current = [];
@@ -679,11 +681,12 @@ export default function App() {
       const seed = createRuntimeSeed(Date.now(), Math.random());
       dispatch({ type: 'startRun', mode, seed, isRetry });
     },
-    [bumpCancelToken, dispatch],
+    [services, bumpCancelToken, dispatch],
   );
 
   const startTutorial = useCallback(() => {
     services.sound.unlockFromGesture();
+    services.sound.restartMusic('playing');
     services.sound.play('start');
     setOverlay('none');
     setReturnToPauseOnSettingsClose(false);
@@ -877,6 +880,8 @@ export default function App() {
   const handleConfirmReset = useCallback(() => {
     const next = services.storage.resetRecordsOnly(persistedRef.current);
     persistData(next);
+    services.sound.play('button');
+    services.sound.restartMusic('home');
     setOverlay('records');
     showToast('Local records cleared');
   }, [services, persistData, showToast]);
@@ -947,10 +952,12 @@ export default function App() {
               particles={particles}
               cancelToken={cancelToken}
               onGoHome={() => {
+                services.sound.play('button');
                 bumpCancelToken();
                 dispatch({ type: 'goHome' });
               }}
               onPause={() => {
+                services.sound.play('button');
                 bumpCancelToken();
                 dispatch({ type: 'pause' });
               }}
@@ -969,11 +976,13 @@ export default function App() {
             clears={gameState.clears}
             reducedMotion={persisted.settings.reducedMotion}
             onResume={() => {
+              services.sound.play('button');
               lastFrameMsRef.current = null;
               dispatch({ type: 'resume' });
             }}
             onSkipTutorial={handleSkipTutorial}
             onOpenSettings={() => {
+              services.sound.play('button');
               setReturnToPauseOnSettingsClose(true);
               setOverlay('settings');
             }}
@@ -985,6 +994,7 @@ export default function App() {
               }
             }}
             onGoHome={() => {
+              services.sound.play('button');
               bumpCancelToken();
               dispatch({ type: 'goHome' });
             }}
@@ -1003,8 +1013,14 @@ export default function App() {
             reducedMotion={persisted.settings.reducedMotion}
             globalSyncText={resultsSyncText}
             onRetry={() => startNewRun('normal', true)}
-            onOpenLeaderboard={handleOpenLeaderboard}
-            onGoHome={() => dispatch({ type: 'goHome' })}
+            onOpenLeaderboard={() => {
+              services.sound.play('button');
+              handleOpenLeaderboard();
+            }}
+            onGoHome={() => {
+              services.sound.play('button');
+              dispatch({ type: 'goHome' });
+            }}
           />
 
           <LessonCompleteModal
@@ -1012,7 +1028,10 @@ export default function App() {
             palette={palette}
             reducedMotion={persisted.settings.reducedMotion}
             onStartRun={() => startNewRun('normal', false)}
-            onGoHome={() => dispatch({ type: 'goHome' })}
+            onGoHome={() => {
+              services.sound.play('button');
+              dispatch({ type: 'goHome' });
+            }}
           />
 
           <SettingsModal
