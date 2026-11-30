@@ -243,8 +243,8 @@ a {
 
 .hero-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
-  gap: 40px;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+  gap: 36px;
   align-items: center;
 }
 
@@ -361,9 +361,9 @@ a {
 
 .workbench-header {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 12px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
 }
 
 .workbench-title {
@@ -383,8 +383,8 @@ a {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  flex-shrink: 0;
 }
 
 .mono-pill {
@@ -442,6 +442,7 @@ a {
   color: var(--muted);
   display: flex;
   flex-direction: column;
+  white-space: nowrap;
 }
 
 .mono-val {
@@ -579,6 +580,27 @@ a {
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.specs-strip {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 14px 16px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 24px;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.specs-strip li {
+  display: inline-flex;
+  align-items: center;
 }
 
 .ledger-row,

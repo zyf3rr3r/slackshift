@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>SLACKSHIFT | Android Pulley &amp; Weight Balance Game</title>
+    <title>SLACKSHIFT | Android Rope Puzzle Game</title>
     <meta
       name="description"
-      content="Download SLACKSHIFT for Android from GitHub Releases. Three hanging weights connected on one shared 300-unit rope. Offline gameplay with optional global standings."
+      content="SLACKSHIFT is an offline-ready Android puzzle game about three weights on one shared rope. Download the APK from GitHub Releases."
     />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -24,9 +24,9 @@
         <a class="wordmark" href="#top" aria-label="SLACKSHIFT home">slackshift.</a>
 
         <nav class="site-nav" aria-label="Primary navigation">
-          <a href="#how-it-works">How it works</a>
+          <a href="#how-it-plays">How it plays</a>
           <a href="#materials">Materials</a>
-          <a href="#install">Install APK</a>
+          <a href="#install">Install</a>
         </nav>
 
         <div class="theme-switcher" role="group" aria-label="Material finish">
@@ -78,10 +78,11 @@
       <section id="top" class="hero">
         <div class="container hero-grid">
           <div class="hero-copy">
-            <h1 class="hero-title">Three weights. One shared rope.</h1>
+            <h1 class="hero-title">Pull one. All three move.</h1>
             <p class="hero-lead">
-              Pull one brass weight down and the remaining slack rises across the other two lanes.
-              Align all three inside their dashed gates before the mechanical timer closes.
+              SLACKSHIFT is an Android puzzle game about three weights on one shared rope. Drag any
+              weight into its target band before the gate closes without pulling the others out of
+              place.
             </p>
 
             <div class="download-card" aria-live="polite">
@@ -89,7 +90,7 @@
                 <span class="release-state-label" id="release-status-badge">
                   Checking GitHub Releases...
                 </span>
-                <span class="mono-meta" id="release-meta-line">arm64-v8a Android APK</span>
+                <span class="mono-meta" id="release-meta-line">Android APK · Offline · No ads</span>
               </div>
 
               <div class="download-actions">
@@ -105,7 +106,7 @@
                     <path d="m7 11 5 5 5-5" />
                     <path d="M5 21h14" />
                   </svg>
-                  <span id="primary-cta-text">View APK Releases on GitHub</span>
+                  <span id="primary-cta-text">Download APK</span>
                 </a>
 
                 <a
@@ -114,7 +115,7 @@
                   target="_blank"
                   rel="noopener noreferrer"
                 >
-                  All Releases
+                  GitHub Releases
                 </a>
 
                 <button
@@ -122,12 +123,12 @@
                   id="retry-release-btn"
                   class="btn btn-secondary hidden"
                 >
-                  Retry lookup
+                  Retry
                 </button>
               </div>
 
               <p class="download-footnote" id="release-footnote">
-                Direct APK distribution from zyf3rr3r/slackshift GitHub Releases. Offline-first gameplay with zero ads.
+                Direct signed Android APK via GitHub Releases. Plays offline with optional global leaderboard.
               </p>
             </div>
           </div>
@@ -135,9 +136,9 @@
           <div class="workbench-shell" aria-label="Interactive shared-rope demonstration">
             <div class="workbench-header">
               <div>
-                <p class="workbench-title">Live Rope Demo</p>
+                <p class="workbench-title">Try the rope right here</p>
                 <p class="workbench-sub" id="demo-status-text">
-                  Drag any weight or use the step controls to align A, B, and C.
+                  Drag any weight or tap + / - to align all three.
                 </p>
               </div>
               <div class="workbench-actions">
@@ -167,21 +168,21 @@
 
             <div class="lane-controls" aria-label="Accessible rope adjustments">
               <div class="lane-control-item">
-                <span class="lane-id">Lane A <strong class="mono-val" id="val-a">100</strong></span>
+                <span class="lane-id">Lane A <strong class="mono-val" id="val-a">84</strong></span>
                 <div class="stepper-group">
                   <button type="button" class="step-btn" data-lane="0" data-delta="-6" aria-label="Raise weight A by 6 units">-</button>
                   <button type="button" class="step-btn" data-lane="0" data-delta="6" aria-label="Lower weight A by 6 units">+</button>
                 </div>
               </div>
               <div class="lane-control-item">
-                <span class="lane-id">Lane B <strong class="mono-val" id="val-b">100</strong></span>
+                <span class="lane-id">Lane B <strong class="mono-val" id="val-b">122</strong></span>
                 <div class="stepper-group">
                   <button type="button" class="step-btn" data-lane="1" data-delta="-6" aria-label="Raise weight B by 6 units">-</button>
                   <button type="button" class="step-btn" data-lane="1" data-delta="6" aria-label="Lower weight B by 6 units">+</button>
                 </div>
               </div>
               <div class="lane-control-item">
-                <span class="lane-id">Lane C <strong class="mono-val" id="val-c">100</strong></span>
+                <span class="lane-id">Lane C <strong class="mono-val" id="val-c">94</strong></span>
                 <div class="stepper-group">
                   <button type="button" class="step-btn" data-lane="2" data-delta="-6" aria-label="Raise weight C by 6 units">-</button>
                   <button type="button" class="step-btn" data-lane="2" data-delta="6" aria-label="Lower weight C by 6 units">+</button>
@@ -192,84 +193,49 @@
         </div>
       </section>
 
-      <section id="how-it-works" class="section" data-scroll-fade>
-        <div class="container section-grid">
-          <div class="section-intro">
-            <h2 class="section-heading">Rope never disappears. Every move changes the whole span.</h2>
-            <p class="section-body">
-              Built in React Native and Skia for responsive vertical touch control and 120 Hz canvas
-              motion, SLACKSHIFT pairs deterministic zero-allocation physics with three focused ways to play.
-            </p>
+      <section id="how-it-plays" class="section" data-scroll-fade>
+        <div class="container">
+          <h2 class="section-heading">How it plays.</h2>
 
-            <div class="modes-stack">
-              <article class="mode-card">
-                <div class="mode-head">
-                  <h3>First-Try Lesson</h3>
-                  <span class="mono-tag">3 steps</span>
-                </div>
-                <p>Guided untimed practice launches automatically on your first play so the shared rope clicks right away.</p>
-              </article>
+          <div class="modes-stack">
+            <article class="mode-card">
+              <div class="mode-head">
+                <h3>First try teaches you</h3>
+                <span class="mono-tag">3-step guide</span>
+              </div>
+              <p>Your first tap of Play opens a quick untimed walkthrough.</p>
+            </article>
 
-              <article class="mode-card">
-                <div class="mode-head">
-                  <h3>Calm Opening</h3>
-                  <span class="mono-tag">5.4s gates</span>
-                </div>
-                <p>Every run starts slow with wide target bands so you can settle into a clean rhythm and build combos.</p>
-              </article>
+            <article class="mode-card">
+              <div class="mode-head">
+                <h3>Starts slow, gets fast</h3>
+                <span class="mono-tag">5.4s to 1.75s</span>
+              </div>
+              <p>Every cleared gate trims the timer and narrows the target band.</p>
+            </article>
 
-              <article class="mode-card">
-                <div class="mode-head">
-                  <h3>Endless Pace</h3>
-                  <span class="mono-tag">1.75s floor</span>
-                </div>
-                <p>The longer you last, the faster each gate closes and the tighter the alignment band becomes.</p>
-              </article>
-            </div>
+            <article class="mode-card">
+              <div class="mode-head">
+                <h3>Three misses ends the run</h3>
+                <span class="mono-tag">Offline + global</span>
+              </div>
+              <p>Play anywhere with sound and music, or post your best globally.</p>
+            </article>
           </div>
 
-          <aside class="ledger-card" aria-label="Technical specifications">
-            <h3 class="ledger-title">Build &amp; Runtime Ledger</h3>
-            <dl class="ledger-list">
-              <div class="ledger-row">
-                <dt>Constraint invariant</dt>
-                <dd>A + B + C = 300 units</dd>
-              </div>
-              <div class="ledger-row">
-                <dt>Target architecture</dt>
-                <dd>Android arm64-v8a</dd>
-              </div>
-              <div class="ledger-row">
-                <dt>Canvas renderer</dt>
-                <dd>Native Skia + Reanimated worklets</dd>
-              </div>
-              <div class="ledger-row">
-                <dt>Core gameplay</dt>
-                <dd>100% offline capable</dd>
-              </div>
-              <div class="ledger-row">
-                <dt>Global standings</dt>
-                <dd>Opt-in unified global leaderboard</dd>
-              </div>
-              <div class="ledger-row">
-                <dt>Telemetry &amp; ads</dt>
-                <dd>None (local records stay on device)</dd>
-              </div>
-            </dl>
-          </aside>
+          <ul class="specs-strip" aria-label="App highlights">
+            <li>Android arm64-v8a</li>
+            <li>Offline core</li>
+            <li>Sound &amp; music</li>
+            <li>No ads</li>
+          </ul>
         </div>
       </section>
 
       <section id="materials" class="section" data-scroll-fade>
         <div class="container">
-          <div class="section-header-row">
-            <div>
-              <h2 class="section-heading">Four tactile finishes. Identical physics.</h2>
-              <p class="section-body">
-                Select any workshop material below to preview the exact color tokens used inside the Android app and live canvas above.
-              </p>
-            </div>
-          </div>
+          <h2 class="section-heading">Four finishes.</h2>
+          <p class="section-body">Tap any material to switch the page and board live.</p>
 
           <div class="materials-grid" role="group" aria-label="Workshop material presets">
             <button type="button" class="material-card" data-theme-choice="crystal" aria-pressed="true">
@@ -280,7 +246,7 @@
               </div>
               <div class="material-copy">
                 <span class="material-name">Crystal</span>
-                <span class="material-desc">Mineral glass surface, cool pewter wheels, seafoam alignment.</span>
+                <span class="material-desc">Cool mineral glass</span>
               </div>
             </button>
 
@@ -292,7 +258,7 @@
               </div>
               <div class="material-copy">
                 <span class="material-name">Workshop</span>
-                <span class="material-desc">Ivory drafting paper, aged brass pulleys, sage cast weights.</span>
+                <span class="material-desc">Ivory and brass</span>
               </div>
             </button>
 
@@ -304,7 +270,7 @@
               </div>
               <div class="material-copy">
                 <span class="material-name">Titanium</span>
-                <span class="material-desc">Machined slate dark chassis, brushed steel hardware, mint gates.</span>
+                <span class="material-desc">Dark brushed slate</span>
               </div>
             </button>
 
@@ -316,7 +282,7 @@
               </div>
               <div class="material-copy">
                 <span class="material-name">Porcelain</span>
-                <span class="material-desc">Warm kiln clay, rosewood pulleys, muted celadon target bands.</span>
+                <span class="material-desc">Warm kiln clay</span>
               </div>
             </button>
           </div>
@@ -326,67 +292,57 @@
       <section id="install" class="section" data-scroll-fade>
         <div class="container install-grid">
           <div>
-            <h2 class="section-heading">Sideload safely from GitHub Releases.</h2>
-            <p class="section-body">
-              Every official APK is built directly from the repository source and published through GitHub Releases without third-party wrappers.
-            </p>
+            <h2 class="section-heading">Install on Android.</h2>
 
             <ol class="install-steps">
               <li>
                 <span class="step-num">01</span>
                 <div>
-                  <h3>Download the release APK</h3>
-                  <p>Use the primary release button above or pick a tagged release asset from GitHub Releases on your Android device.</p>
+                  <h3>Download the APK</h3>
+                  <p>Tap Download APK above on your Android phone.</p>
                 </div>
               </li>
               <li>
                 <span class="step-num">02</span>
                 <div>
-                  <h3>Allow browser sideloading once</h3>
-                  <p>When Android prompts, open Settings for your browser or file manager and enable Install unknown apps.</p>
+                  <h3>Allow browser installs</h3>
+                  <p>Enable Install unknown apps if Android prompts you.</p>
                 </div>
               </li>
               <li>
                 <span class="step-num">03</span>
                 <div>
-                  <h3>Play offline or set a global handle</h3>
-                  <p>Launch SLACKSHIFT immediately offline, or open Global in the app to post verified personal bests.</p>
+                  <h3>Open and play</h3>
+                  <p>Run the quick first-try lesson, then chase a global score.</p>
                 </div>
               </li>
             </ol>
           </div>
 
           <aside class="release-detail-card" aria-label="Latest GitHub release details">
-            <h3 class="ledger-title">Latest Release Inspector</h3>
+            <h3 class="ledger-title">Release</h3>
             <dl class="release-dl">
               <div>
-                <dt>Repository</dt>
-                <dd>
-                  <a href="https://github.com/zyf3rr3r/slackshift" target="_blank" rel="noopener noreferrer">
-                    github.com/zyf3rr3r/slackshift
-                  </a>
-                </dd>
+                <dt>Version</dt>
+                <dd id="inspector-tag">Checking...</dd>
               </div>
               <div>
-                <dt>Release tag</dt>
-                <dd id="inspector-tag">Pending lookup</dd>
-              </div>
-              <div>
-                <dt>APK asset</dt>
-                <dd id="inspector-asset">slackshift APK via GitHub Releases</dd>
-              </div>
-              <div>
-                <dt>Published</dt>
-                <dd id="inspector-date">Checking API</dd>
+                <dt>APK file</dt>
+                <dd id="inspector-asset">GitHub Releases APK</dd>
               </div>
               <div>
                 <dt>SHA-256</dt>
-                <dd class="sha-value" id="inspector-sha">Listed in release notes when published</dd>
+                <dd class="sha-value" id="inspector-sha">Shown on release</dd>
+              </div>
+              <div>
+                <dt>Releases page</dt>
+                <dd>
+                  <a href="https://github.com/zyf3rr3r/slackshift/releases" target="_blank" rel="noopener noreferrer">
+                    github.com/zyf3rr3r/slackshift/releases
+                  </a>
+                </dd>
               </div>
             </dl>
-            <p class="release-notes-preview" id="inspector-notes">
-              When a release is published on GitHub, this panel automatically displays its tag, file size, and release notes.
-            </p>
           </aside>
         </div>
       </section>
@@ -394,13 +350,10 @@
 
     <footer class="site-footer" data-scroll-fade>
       <div class="container footer-inner">
-        <div class="footer-brand">
-          <span class="wordmark-sm">slackshift.</span>
-          <p class="footer-note">Mechanical pulley puzzle for Android. Offline-ready core with optional Firebase standings.</p>
-        </div>
+        <span class="wordmark-sm">slackshift.</span>
         <div class="footer-links">
-          <a href="https://github.com/zyf3rr3r/slackshift" target="_blank" rel="noopener noreferrer">Source Repository</a>
-          <a href="https://github.com/zyf3rr3r/slackshift/releases" target="_blank" rel="noopener noreferrer">GitHub Releases</a>
+          <a href="https://github.com/zyf3rr3r/slackshift" target="_blank" rel="noopener noreferrer">GitHub</a>
+          <a href="https://github.com/zyf3rr3r/slackshift/releases" target="_blank" rel="noopener noreferrer">Releases</a>
         </div>
       </div>
     </footer>

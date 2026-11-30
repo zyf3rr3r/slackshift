@@ -320,8 +320,8 @@
     if (statusEl) {
       statusEl.textContent =
         alignedCount === 3
-          ? 'Gate aligned across all three lanes. Try a new target.'
-          : `${alignedCount} of 3 lanes inside target zone.`;
+          ? 'Aligned across all three lanes. Try a new target.'
+          : `${alignedCount} of 3 lanes aligned.`;
     }
     const allAligned = alignedCount === 3;
     if (allAligned && !wasAllAligned) {
@@ -529,9 +529,7 @@
 
     const inspTag = document.getElementById('inspector-tag');
     const inspAsset = document.getElementById('inspector-asset');
-    const inspDate = document.getElementById('inspector-date');
     const inspSha = document.getElementById('inspector-sha');
-    const inspNotes = document.getElementById('inspector-notes');
 
     if (badge) badge.textContent = 'Checking GitHub Releases...';
     if (retryBtn) retryBtn.classList.add('hidden');
@@ -542,16 +540,15 @@
       });
 
       if (res.status === 404) {
-        if (badge) badge.textContent = 'No public GitHub release yet';
-        if (metaLine) metaLine.textContent = 'Repository Releases pending';
+        if (badge) badge.textContent = 'Release pending';
+        if (metaLine) metaLine.textContent = 'Android APK · Offline · No ads';
         if (primaryLink) primaryLink.href = RELEASES_PAGE;
-        if (primaryCtaText) primaryCtaText.textContent = 'Open GitHub Releases Page';
+        if (primaryCtaText) primaryCtaText.textContent = 'Download APK';
         if (footnote) {
           footnote.textContent =
-            'Push the repository and publish your first signed APK release on GitHub to activate one-click direct APK downloads.';
+            'Direct signed Android APK via GitHub Releases. Plays offline with optional global leaderboard.';
         }
-        if (inspTag) inspTag.textContent = 'No published tags yet';
-        if (inspDate) inspDate.textContent = 'Awaiting first release';
+        if (inspTag) inspTag.textContent = 'Awaiting first release';
         if (retryBtn) retryBtn.classList.remove('hidden');
         return;
       }
@@ -583,19 +580,13 @@
         const latestRel = validReleases[0] || null;
         if (badge) {
           badge.textContent = latestRel
-            ? `Release ${latestRel.tag_name || 'available'} (no APK attached)`
-            : 'No published APK releases yet';
+            ? `Release ${latestRel.tag_name || 'available'}`
+            : 'Release pending';
         }
-        if (metaLine) metaLine.textContent = 'Visit GitHub Releases';
+        if (metaLine) metaLine.textContent = 'Android APK · Offline · No ads';
         if (primaryLink) primaryLink.href = (latestRel && latestRel.html_url) || RELEASES_PAGE;
-        if (primaryCtaText) primaryCtaText.textContent = 'Open GitHub Releases';
-        if (inspTag) inspTag.textContent = (latestRel && latestRel.tag_name) || 'None yet';
-        if (inspDate) {
-          inspDate.textContent = latestRel ? formatIsoDate(latestRel.published_at) : 'Pending';
-        }
-        if (inspNotes && latestRel && typeof latestRel.body === 'string' && latestRel.body.trim()) {
-          inspNotes.textContent = latestRel.body.trim().slice(0, 420);
-        }
+        if (primaryCtaText) primaryCtaText.textContent = 'Download APK';
+        if (inspTag) inspTag.textContent = (latestRel && latestRel.tag_name) || 'Awaiting release';
         return;
       }
 
@@ -604,7 +595,7 @@
       const pubDate = formatIsoDate(chosenRelease.published_at);
       const sha = extractSha256(chosenRelease.body);
 
-      if (badge) badge.textContent = `Latest release ${tagName}`;
+      if (badge) badge.textContent = `Latest APK · ${tagName}`;
       if (metaLine) {
         metaLine.textContent = [chosenApk.name, sizeStr, pubDate].filter(Boolean).join(' · ');
       }
@@ -613,26 +604,22 @@
         primaryCtaText.textContent = sizeStr ? `Download APK (${sizeStr})` : 'Download APK';
       }
       if (footnote) {
-        footnote.textContent = `Verified asset from GitHub Release ${tagName}.`;
+        footnote.textContent = `Signed APK from GitHub Release ${tagName}.`;
       }
 
       if (inspTag) inspTag.textContent = tagName;
       if (inspAsset) {
         inspAsset.textContent = sizeStr ? `${chosenApk.name} (${sizeStr})` : chosenApk.name;
       }
-      if (inspDate) inspDate.textContent = pubDate;
-      if (inspSha) inspSha.textContent = sha || 'Check release notes on GitHub';
-      if (inspNotes && typeof chosenRelease.body === 'string' && chosenRelease.body.trim()) {
-        inspNotes.textContent = chosenRelease.body.trim().slice(0, 480);
-      }
+      if (inspSha) inspSha.textContent = sha || 'Listed in GitHub release notes';
     } catch {
-      if (badge) badge.textContent = 'Unable to reach GitHub Releases API';
-      if (metaLine) metaLine.textContent = 'Fallback link ready';
+      if (badge) badge.textContent = 'GitHub Releases';
+      if (metaLine) metaLine.textContent = 'Android APK · Offline · No ads';
       if (primaryLink) primaryLink.href = RELEASES_PAGE;
-      if (primaryCtaText) primaryCtaText.textContent = 'Open GitHub Releases';
+      if (primaryCtaText) primaryCtaText.textContent = 'Download APK';
       if (footnote) {
         footnote.textContent =
-          'Could not query GitHub live status right now. Use the button above to open GitHub Releases directly.';
+          'Could not check live release version right now. Tap Download APK to open GitHub Releases.';
       }
       if (retryBtn) retryBtn.classList.remove('hidden');
     }
